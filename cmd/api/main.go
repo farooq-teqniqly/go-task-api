@@ -1,3 +1,4 @@
-package api
+package main
 
 // TODO: Composition root
+func main() {}
