@@ -3,7 +3,7 @@
 # Pre-commit hook for staged Go files:
 #   1. gofmt each staged .go file. A file with no unstaged changes is rewritten and
 #      re-staged; a partially staged file is only checked (rewriting would stage hunks
-#      the author held back), and the commit fails if it is unformatted.
+#      the author held back), and the commit fails if the staged content is unformatted.
 #   2. go vet the package of each staged .go file (vet works per package, not per file,
 #      and reads the working tree rather than the index).
 #
@@ -82,7 +82,8 @@ while IFS= read -r file; do
 	if git diff --quiet -- "$file"; then
 		gofmt -w "$file"
 		git add -- "$file"
-	elif [ -n "$(gofmt -l "$file")" ]; then
+	elif [ -n "$(git show ":$file" | gofmt -l)" ]; then
+		# Check the staged blob, not the working tree: that is what the commit records.
 		unformatted="$unformatted
   $file"
 	fi
