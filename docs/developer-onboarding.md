@@ -49,7 +49,7 @@ Hooks live in `.githooks/` and are version controlled.
 | Hook | Runs | Does |
 |------|------|------|
 | `commit-msg` | on every commit | Rejects subjects that are not Conventional Commits |
-| `pre-commit` | when `.go` files are staged | `gofmt -w` on staged files (re-staged), then `go vet` on their packages |
+| `pre-commit` | on every commit | Warns (never blocks) if the project's shape changes with no doc staged; if `.go` files are staged, `gofmt -w` on them (re-staged), then `go vet` on their packages |
 | `pre-push` | on push | `go test ./...` if any `*_test.go` exists; skipped when the push has no `.go`, `go.mod`, or `go.sum` changes |
 
 Notes:
