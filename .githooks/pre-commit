@@ -1,63 +1,72 @@
 #!/bin/sh
 #
 # Pre-commit hook for staged Go files:
-#   1. gofmt -w each staged .go file and re-stage it, so the commit contains the
-#      formatted result.
-#   2. go vet the package of each staged .go file (vet works per package, not per file).
+#   1. gofmt each staged .go file. A file with no unstaged changes is rewritten and
+#      re-staged; a partially staged file is only checked (rewriting would stage hunks
+#      the author held back), and the commit fails if it is unformatted.
+#   2. go vet the package of each staged .go file (vet works per package, not per file,
+#      and reads the working tree rather than the index).
 #
 # A commit that stages no .go file skips steps 1 and 2. A docs-drift warning (see
 # docs_nudge) runs first and never blocks. Tests run in pre-push.
 #
 set -e
 
+# core.quotePath=false keeps non-ASCII paths unquoted so the patterns below match them.
+staged_names() {
+	git -c core.quotePath=false diff --cached --name-only "$@"
+}
+
 # Docs nudge (warning only, never blocks): flag a commit that changes the project's shape
 # without touching any doc. It cannot judge whether a doc is accurate; the CLAUDE.md
 # "Keeping docs current" rule covers that. Triggers:
 #   - a directory under cmd/ or internal/ is created or removed
 #   - .githooks/, .gitattributes, go.mod, or go.sum change
+# Every command substitution below ends in `|| true`: under set -e a non-zero status from
+# the last command in a loop must not abort the hook.
 docs_nudge() {
-	staged_docs=$(git diff --cached --name-only -- 'README.md' 'docs/' 'CLAUDE*.md')
+	staged_docs=$(staged_names -- 'README.md' 'docs/' 'CLAUDE*.md')
 	[ -n "$staged_docs" ] && return 0
 
 	reason=""
-	added=$(git diff --cached --name-only --diff-filter=AR -- 'cmd/' 'internal/')
-	deleted=$(git diff --cached --name-only --diff-filter=D -- 'cmd/' 'internal/')
+	added=$(staged_names --diff-filter=AR -- 'cmd/' 'internal/')
+	deleted=$(staged_names --diff-filter=D -- 'cmd/' 'internal/')
 
 	if [ -n "$added" ]; then
-		new_dir=$(printf '%s
-' "$added" | while IFS= read -r file; do
+		new_dir=$(printf '%s\n' "$added" | while IFS= read -r file; do
 			dir=$(dirname "$file")
-			git cat-file -e "HEAD:$dir" 2>/dev/null || { printf '%s
-' "$dir"; break; }
-		done)
+			if ! git cat-file -e "HEAD:$dir" 2>/dev/null; then
+				printf '%s\n' "$dir"
+				break
+			fi
+		done) || true
 		[ -n "$new_dir" ] && reason="new directory $new_dir"
 	fi
 	if [ -z "$reason" ] && [ -n "$deleted" ]; then
-		gone_dir=$(printf '%s
-' "$deleted" | while IFS= read -r file; do
+		gone_dir=$(printf '%s\n' "$deleted" | while IFS= read -r file; do
 			dir=$(dirname "$file")
-			[ -z "$(git ls-files --cached -- "$dir")" ] && { printf '%s
-' "$dir"; break; }
-		done)
+			if [ -z "$(git ls-files --cached -- "$dir")" ]; then
+				printf '%s\n' "$dir"
+				break
+			fi
+		done) || true
 		[ -n "$gone_dir" ] && reason="removed directory $gone_dir"
 	fi
 	if [ -z "$reason" ]; then
-		config=$(git diff --cached --name-only -- '.githooks/' '.gitattributes' 'go.mod' 'go.sum')
+		config=$(staged_names -- '.githooks/' '.gitattributes' 'go.mod' 'go.sum')
 		[ -n "$config" ] && reason="tooling or dependency change"
 	fi
 
 	if [ -n "$reason" ]; then
-		printf 'warning: %s, but no README.md, docs/, or CLAUDE*.md file is staged.
-' "$reason" >&2
-		printf 'warning: check docs/developer-onboarding.md and the CLAUDE files for drift.
-' >&2
+		printf 'warning: %s, but no README.md, docs/, or CLAUDE*.md file is staged.\n' "$reason" >&2
+		printf 'warning: check docs/developer-onboarding.md and the CLAUDE files for drift.\n' >&2
 	fi
 	return 0
 }
 
 docs_nudge
 
-staged_go=$(git diff --cached --name-only --diff-filter=ACMR -- '*.go')
+staged_go=$(staged_names --diff-filter=ACMR -- '*.go')
 [ -z "$staged_go" ] && exit 0
 
 command -v go >/dev/null 2>&1 || {
@@ -65,18 +74,39 @@ command -v go >/dev/null 2>&1 || {
 	exit 1
 }
 
-# printf, not echo: echo may mangle backslash escapes or treat a leading '-' as an option.
-printf '%s\n' "$staged_go" | while IFS= read -r file; do
+unformatted=""
+while IFS= read -r file; do
 	[ -f "$file" ] || continue
-	gofmt -w "$file"
-	git add -- "$file"
-done
+	# A staged symlink would make gofmt -w rewrite its target, possibly outside the repo.
+	[ -L "$file" ] && continue
+	if git diff --quiet -- "$file"; then
+		gofmt -w "$file"
+		git add -- "$file"
+	elif [ -n "$(gofmt -l "$file")" ]; then
+		unformatted="$unformatted
+  $file"
+	fi
+done <<EOF_FILES
+$staged_go
+EOF_FILES
 
-packages=$(printf '%s\n' "$staged_go" | while IFS= read -r file; do
+if [ -n "$unformatted" ]; then
+	printf 'Aborting commit: partially staged file(s) need gofmt. Run gofmt -w, then stage the\n' >&2
+	printf 'hunks you want and commit again:%s\n' "$unformatted" >&2
+	exit 1
+fi
+
+# Build the package list as positional parameters so directory names with spaces survive.
+set --
+while IFS= read -r file; do
 	dir=$(dirname "$file")
-	if [ "$dir" = "." ]; then printf './\n'; else printf './%s\n' "$dir"; fi
-done | sort -u)
+	if [ "$dir" = "." ]; then pkg=./; else pkg=./$dir; fi
+	case " $* " in
+	*" $pkg "*) ;;
+	*) set -- "$@" "$pkg" ;;
+	esac
+done <<EOF_FILES
+$staged_go
+EOF_FILES
 
-# Word splitting is intended: one argument per package directory.
-# shellcheck disable=SC2086
-go vet $packages
+go vet "$@"
