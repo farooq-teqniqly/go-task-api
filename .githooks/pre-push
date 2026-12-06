@@ -1,9 +1,10 @@
 #!/bin/sh
 #
-# Pre-push hook: run the full Go test suite against each pushed commit, not just the
-# packages touched by the local change -- a fix in one package can break a test in another.
-# Each pushed commit is checked out into a clean temporary worktree, so the result does not
-# depend on which branch is checked out or on uncommitted changes.
+# Pre-push hook: build and test the whole module at the tip of each pushed ref, not just the
+# packages touched by the local change -- a fix in one package can break another. The tip is
+# checked out into a clean temporary worktree, so the result does not depend on which branch
+# is checked out or on uncommitted changes. Intermediate commits are not tested individually:
+# PRs are squash merged, so only the tip's state is ever shipped.
 #
 # Exception: when every commit being pushed touches no Go-relevant file (.go, go.mod,
 # go.sum, go.work, testdata/), the diff cannot break a test, so the suite is skipped and the
@@ -64,22 +65,18 @@ command -v go >/dev/null 2>&1 || {
 }
 
 status=0
-ran=0
 while IFS= read -r sha; do
 	[ -z "$sha" ] && continue
-	if ! git ls-tree -r --name-only "$sha" | grep -q '_test\.go$'; then
-		continue
-	fi
-	ran=1
 	worktree=$(mktemp -d)
-	printf 'running go test ./... on %s\n' "$sha"
+	printf 'running go build and go test on %s
+' "$sha"
 	git worktree add --quiet --detach "$worktree" "$sha"
-	(cd "$worktree" && go test ./...) || status=1
+	# go test does not compile packages that have no test files, so build explicitly.
+	(cd "$worktree" && go build ./... && go test ./...) || status=1
 	git worktree remove --force "$worktree"
 	[ "$status" = "0" ] || break
 done <<EOF_SHAS
 $pushed_shas
 EOF_SHAS
 
-[ "$ran" = "0" ] && printf 'no tests found, skipping go test\n'
 exit "$status"
