@@ -42,7 +42,8 @@ Version-controlled in `.githooks/`, activated via `core.hooksPath`.
   (this repo's choice, following James Hensley's *Domain-Driven Design with Golang*), so
   `in_memory` and `task_management` are valid package names and match their directories.
   This departs from Effective Go, which prefers single-word names; do not "fix" it. Keep
-  the package name equal to its directory name.
+  the package name equal to its directory name, except `cmd/*` entry points, which must be
+  `package main`.
 - One concept per file; file name matches the primary type (`task.go`,
   `task_repository.go`). Tests sit next to the code as `*_test.go`.
 - **Accept interfaces, return structs.** Define an interface where it is consumed, keep it

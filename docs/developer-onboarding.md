@@ -40,7 +40,7 @@ Underscores in package names (`task_management`, `in_memory`) are intentional. S
 `CLAUDE-baseline.md`.
 
 The API is at the scaffolding stage: the domain, handler, and repository files are
-placeholders and `cmd/api/main.go` does not yet start a server.
+placeholders and `cmd/api/main.go` has an empty `main` that does not yet start a server.
 
 ## Git hooks
 
@@ -50,11 +50,15 @@ Hooks live in `.githooks/` and are version controlled.
 |------|------|------|
 | `commit-msg` | on every commit | Rejects subjects that are not Conventional Commits |
 | `pre-commit` | on every commit | Warns (never blocks) if the project's shape changes with no doc staged; if `.go` files are staged, `gofmt -w` on them (re-staged), then `go vet` on their packages |
-| `pre-push` | on push | `go test ./...` if any `*_test.go` exists; skipped when the push has no `.go`, `go.mod`, or `go.sum` changes |
+| `pre-push` | on push | `go test ./...` on each pushed commit, run in a clean temporary worktree, if that commit has any `*_test.go`; skipped when the push has no `.go`, `go.mod`, `go.sum`, `go.work`, or `testdata/` changes |
 
 Notes:
 
-- `gofmt` rewrites and re-stages whole files, so a partially staged file is staged in full.
+- `gofmt` rewrites and re-stages files that have no unstaged changes. A partially staged file is
+  only checked: if it is unformatted the commit fails, so run `gofmt -w` and re-stage the hunks you want.
+- `go vet` reads the working tree, not the index.
+- Tests that read non-Go inputs other than `testdata/` (e.g. `//go:embed` assets) are not
+  detected by the pre-push skip check.
 - Do not bypass with `--no-verify` unless there is a specific reason.
 - If a hook reports `go not found`, put Go on your `PATH` for the shell git uses.
 

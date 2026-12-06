@@ -17,10 +17,19 @@ Wrap domain concepts in named types -- never use raw `string`, `int`, `float64`,
 **Wrong:** `func Assign(taskID string, userID string, due string)`
 **Right:** `func Assign(taskID TaskID, userID UserID, due DueDate)`
 
-Define the type (`type TaskID string`, or a struct for multi-field concepts) with a
-constructor that validates: `NewTaskID(s string) (TaskID, error)`. Validation lives in one
-place, and invalid values cannot be built from outside the package when the underlying
-field is unexported.
+Define a struct with an **unexported field** and a validating constructor:
+
+```go
+type TaskID struct{ value string }
+
+func NewTaskID(s string) (TaskID, error) { /* validate */ }
+func (id TaskID) String() string         { return id.value }
+```
+
+Validation lives in one place, and code outside the package cannot build an invalid value
+because it cannot set the field. A bare named scalar (`type TaskID string`) does not give
+this guarantee: any caller can write `domain.TaskID("anything")`. Use one only for values
+with no invariant, or validate at every boundary that accepts one.
 
 Primitives that always travel together are a **data clump**; collapse them into one type
 (`Money{amount, currency}`, `DateRange{start, end}`).
