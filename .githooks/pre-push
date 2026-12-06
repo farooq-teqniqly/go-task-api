@@ -1,10 +1,13 @@
 #!/bin/sh
 #
-# Pre-push hook: run the full Go test suite before every push, not just the packages
-# touched by the local change -- a fix in one package can break a test in another.
+# Pre-push hook: run the full Go test suite against each pushed commit, not just the
+# packages touched by the local change -- a fix in one package can break a test in another.
+# Each pushed commit is checked out into a clean temporary worktree, so the result does not
+# depend on which branch is checked out or on uncommitted changes.
 #
-# Exception: when every commit being pushed touches no Go source (.go, go.mod, go.sum),
-# the diff cannot break a test, so the suite is skipped and the reason is printed.
+# Exception: when every commit being pushed touches no Go-relevant file (.go, go.mod,
+# go.sum, go.work, testdata/), the diff cannot break a test, so the suite is skipped and the
+# reason is printed. Non-Go inputs read by tests (e.g. //go:embed assets) are not detected.
 set -e
 
 zero_sha=0000000000000000000000000000000000000000
@@ -12,16 +15,19 @@ zero_sha=0000000000000000000000000000000000000000
 # ref as changed when no merge-base is available.
 empty_tree=4b825dc642cb6eb9a060e54bf8d69288fbee4904
 
-code_pattern='\.go$|^go\.(mod|sum)$'
+code_pattern='\.go$|^go\.(mod|sum|work|work\.sum)$|(^|/)testdata/'
 
 # Git passes the destination remote's name as $1; use it rather than hardcoding "origin".
 push_remote=${1:-origin}
 
 all_changed=""
+pushed_shas=""
 force_full_run=0
 # shellcheck disable=SC2034 # local_ref/remote_ref are part of the stdin record format but unused here
 while read -r local_ref local_sha remote_ref remote_sha; do
 	[ "$local_sha" = "$zero_sha" ] && continue
+	pushed_shas="$pushed_shas
+$local_sha"
 	if [ "$remote_sha" = "$zero_sha" ]; then
 		default_remote_ref=$(git symbolic-ref -q --short "refs/remotes/$push_remote/HEAD" 2>/dev/null) || true
 		base=""
@@ -38,7 +44,8 @@ while read -r local_ref local_sha remote_ref remote_sha; do
 		continue
 	fi
 	# --no-renames: a rename would otherwise collapse to its destination path only.
-	changed=$(git diff --no-renames --name-only "$base" "$local_sha")
+	# core.quotePath=false keeps non-ASCII paths unquoted so code_pattern matches them.
+	changed=$(git -c core.quotePath=false diff --no-renames --name-only "$base" "$local_sha")
 	all_changed="$all_changed
 $changed"
 done
@@ -56,9 +63,23 @@ command -v go >/dev/null 2>&1 || {
 	exit 1
 }
 
-if [ -z "$(git ls-files --cached --others --exclude-standard -- '*_test.go')" ]; then
-	printf 'no tests found, skipping go test\n'
-	exit 0
-fi
+status=0
+ran=0
+while IFS= read -r sha; do
+	[ -z "$sha" ] && continue
+	if ! git ls-tree -r --name-only "$sha" | grep -q '_test\.go$'; then
+		continue
+	fi
+	ran=1
+	worktree=$(mktemp -d)
+	printf 'running go test ./... on %s\n' "$sha"
+	git worktree add --quiet --detach "$worktree" "$sha"
+	(cd "$worktree" && go test ./...) || status=1
+	git worktree remove --force "$worktree"
+	[ "$status" = "0" ] || break
+done <<EOF_SHAS
+$pushed_shas
+EOF_SHAS
 
-go test ./...
+[ "$ran" = "0" ] && printf 'no tests found, skipping go test\n'
+exit "$status"
