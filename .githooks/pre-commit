@@ -1,0 +1,34 @@
+#!/bin/sh
+#
+# Pre-commit hook for staged Go files:
+#   1. gofmt -w each staged .go file and re-stage it, so the commit contains the
+#      formatted result.
+#   2. go vet the package of each staged .go file (vet works per package, not per file).
+#
+# A commit that stages no .go file skips all of it. Tests run in pre-push.
+#
+set -e
+
+staged_go=$(git diff --cached --name-only --diff-filter=ACMR -- '*.go')
+[ -z "$staged_go" ] && exit 0
+
+command -v go >/dev/null 2>&1 || {
+	printf 'go not found on PATH; cannot run the pre-commit checks.\n' >&2
+	exit 1
+}
+
+# printf, not echo: echo may mangle backslash escapes or treat a leading '-' as an option.
+printf '%s\n' "$staged_go" | while IFS= read -r file; do
+	[ -f "$file" ] || continue
+	gofmt -w "$file"
+	git add -- "$file"
+done
+
+packages=$(printf '%s\n' "$staged_go" | while IFS= read -r file; do
+	dir=$(dirname "$file")
+	if [ "$dir" = "." ]; then printf './\n'; else printf './%s\n' "$dir"; fi
+done | sort -u)
+
+# Word splitting is intended: one argument per package directory.
+# shellcheck disable=SC2086
+go vet $packages

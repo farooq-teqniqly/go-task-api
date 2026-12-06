@@ -1,0 +1,64 @@
+#!/bin/sh
+#
+# Pre-push hook: run the full Go test suite before every push, not just the packages
+# touched by the local change -- a fix in one package can break a test in another.
+#
+# Exception: when every commit being pushed touches no Go source (.go, go.mod, go.sum),
+# the diff cannot break a test, so the suite is skipped and the reason is printed.
+set -e
+
+zero_sha=0000000000000000000000000000000000000000
+# The canonical empty-tree object id: diffing against it treats every file on a brand-new
+# ref as changed when no merge-base is available.
+empty_tree=4b825dc642cb6eb9a060e54bf8d69288fbee4904
+
+code_pattern='\.go$|^go\.(mod|sum)$'
+
+# Git passes the destination remote's name as $1; use it rather than hardcoding "origin".
+push_remote=${1:-origin}
+
+all_changed=""
+force_full_run=0
+# shellcheck disable=SC2034 # local_ref/remote_ref are part of the stdin record format but unused here
+while read -r local_ref local_sha remote_ref remote_sha; do
+	[ "$local_sha" = "$zero_sha" ] && continue
+	if [ "$remote_sha" = "$zero_sha" ]; then
+		default_remote_ref=$(git symbolic-ref -q --short "refs/remotes/$push_remote/HEAD" 2>/dev/null) || true
+		base=""
+		if [ -n "$default_remote_ref" ] && git rev-parse -q --verify "$default_remote_ref" >/dev/null 2>&1; then
+			base=$(git merge-base "$default_remote_ref" "$local_sha" 2>/dev/null) || true
+		fi
+		[ -z "$base" ] && base=$empty_tree
+	elif git cat-file -e "$remote_sha" 2>/dev/null; then
+		base=$remote_sha
+	else
+		# Remote sha not available locally (e.g. shallow clone): cannot diff safely, so
+		# fail open and run the suite rather than risk a false skip.
+		force_full_run=1
+		continue
+	fi
+	# --no-renames: a rename would otherwise collapse to its destination path only.
+	changed=$(git diff --no-renames --name-only "$base" "$local_sha")
+	all_changed="$all_changed
+$changed"
+done
+
+touched_code=$(printf '%s\n' "$all_changed" | grep -E "$code_pattern") || true
+any_change=$(printf '%s\n' "$all_changed" | sed '/^$/d')
+
+if [ "$force_full_run" = "0" ] && [ -z "$touched_code" ] && [ -n "$any_change" ]; then
+	printf 'no Go changes in push, skipping tests\n'
+	exit 0
+fi
+
+command -v go >/dev/null 2>&1 || {
+	printf 'go not found on PATH; cannot run the pre-push test suite.\n' >&2
+	exit 1
+}
+
+if [ -z "$(git ls-files --cached --others --exclude-standard -- '*_test.go')" ]; then
+	printf 'no tests found, skipping go test\n'
+	exit 0
+fi
+
+go test ./...
