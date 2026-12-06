@@ -26,8 +26,11 @@ func NewTaskID(s string) (TaskID, error) { /* validate */ }
 func (id TaskID) String() string         { return id.value }
 ```
 
-Validation lives in one place, and code outside the package cannot build an invalid value
-because it cannot set the field. A bare named scalar (`type TaskID string`) does not give
+Validation lives in one place, and code outside the package cannot choose the field's
+contents, so every non-zero value went through the constructor. The **zero value** is the
+exception: `TaskID{}` is always constructible. Either make the zero value valid, or treat it
+as invalid and reject it at every boundary and operation that needs a validated value (an
+`IsZero()` method helps). A bare named scalar (`type TaskID string`) does not give
 this guarantee: any caller can write `domain.TaskID("anything")`. Use one only for values
 with no invariant, or validate at every boundary that accepts one.
 

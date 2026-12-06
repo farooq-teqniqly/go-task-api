@@ -18,7 +18,7 @@ farooq-teqniqly/trainfree. Project-specific rules belong in the repo's `CLAUDE.m
 - **Formatting is owned by `gofmt`.** Never hand-format; the pre-commit hook runs it on
   staged files and re-stages the result.
 - **`go vet` must pass.** The pre-commit hook vets the package of every staged `.go` file;
-  the pre-push hook runs the full test suite.
+  the pre-push hook builds and tests the whole module.
 - Tests use the standard `testing` package. Integration tests exercise the real store,
   never a fake with different semantics than the thing it stands in for. (The in-memory
   repositories are real implementations of the repository interface, not fakes of a
@@ -32,8 +32,9 @@ Version-controlled in `.githooks/`, activated via `core.hooksPath`.
 - `commit-msg`: enforces Conventional Commits.
 - `pre-commit`: `gofmt -w` and `go vet` on staged Go files. A commit staging no `.go`
   file skips it.
-- `pre-push`: `go test ./...` when any `*_test.go` file exists. A push whose commits touch
-  no `.go`, `go.mod`, or `go.sum` file skips the run and says why.
+- `pre-push`: `go build ./...` then `go test ./...` at the tip of each pushed ref, in a clean
+  temporary worktree. A push whose commits touch no `.go`, `go.mod`, `go.sum`, `go.work`, or
+  `testdata/` file skips the run and says why.
 - Do not skip hooks (`--no-verify`) unless explicitly asked.
 
 ## Code conventions

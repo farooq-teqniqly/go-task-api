@@ -50,7 +50,7 @@ Hooks live in `.githooks/` and are version controlled.
 |------|------|------|
 | `commit-msg` | on every commit | Rejects subjects that are not Conventional Commits |
 | `pre-commit` | on every commit | Warns (never blocks) if the project's shape changes with no doc staged; if `.go` files are staged, `gofmt -w` on them (re-staged), then `go vet` on their packages |
-| `pre-push` | on push | `go test ./...` on each pushed commit, run in a clean temporary worktree, if that commit has any `*_test.go`; skipped when the push has no `.go`, `go.mod`, `go.sum`, `go.work`, or `testdata/` changes |
+| `pre-push` | on push | `go build ./...` then `go test ./...` at the tip of each pushed ref, run in a clean temporary worktree (intermediate commits are not tested individually); skipped when the push has no `.go`, `go.mod`, `go.sum`, `go.work`, or `testdata/` changes |
 
 Notes:
 
