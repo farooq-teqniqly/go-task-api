@@ -194,6 +194,8 @@ func TestTask_Equals_ComparesByID(t *testing.T) {
 	t.Parallel()
 	task := newOpenTask(t)
 	unconstructed := &domain.Task{}
+	changedCopy := *task
+	changedCopy.Complete(completedAt)
 
 	tests := []struct {
 		name  string
@@ -202,6 +204,7 @@ func TestTask_Equals_ComparesByID(t *testing.T) {
 		want  bool
 	}{
 		{name: "same task", task: task, other: task, want: true},
+		{name: "separate copy with changed state", task: task, other: &changedCopy, want: true},
 		{name: "different task with same values", task: task, other: newOpenTask(t), want: false},
 		{name: "nil other", task: task, other: nil, want: false},
 		{name: "nil receiver", task: nil, other: task, want: false},
