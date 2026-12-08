@@ -202,10 +202,23 @@ func TestTaskRepository_CancelledContext_ReturnsContextError(t *testing.T) {
 	}
 }
 
-func TestTaskRepository_UnknownID_ReturnsErrNotFound(t *testing.T) {
+func TestTaskRepository_UnknownID_ReturnsErrTaskNotFound(t *testing.T) {
 	t.Parallel()
 
-	tests := []struct {
+	repos := []struct {
+		name    string
+		newRepo func(*testing.T) (*in_memory.TaskRepository, []*domain.Task)
+	}{
+		{name: "zero value", newRepo: func(*testing.T) (*in_memory.TaskRepository, []*domain.Task) {
+			return &in_memory.TaskRepository{}, nil
+		}},
+		{name: "repository with a task", newRepo: func(t *testing.T) (*in_memory.TaskRepository, []*domain.Task) {
+			repo := in_memory.NewTaskRepository()
+			return repo, []*domain.Task{mustCreate(t, repo, "Buy milk")}
+		}},
+	}
+
+	calls := []struct {
 		name string
 		call func(*in_memory.TaskRepository, domain.TaskID) error
 	}{
@@ -222,19 +235,20 @@ func TestTaskRepository_UnknownID_ReturnsErrNotFound(t *testing.T) {
 		}},
 	}
 
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			repo := in_memory.NewTaskRepository()
-			existing := mustCreate(t, repo, "Buy milk")
+	for _, r := range repos {
+		for _, c := range calls {
+			t.Run(r.name+"/"+c.name, func(t *testing.T) {
+				t.Parallel()
+				repo, existing := r.newRepo(t)
 
-			err := tc.call(repo, domain.NewTaskID())
+				err := c.call(repo, domain.NewTaskID())
 
-			if !errors.Is(err, domain.ErrTaskNotFound) {
-				t.Fatalf("error = %v, want %v", err, domain.ErrTaskNotFound)
-			}
-			assertIDs(t, mustList(t, repo), existing)
-		})
+				if !errors.Is(err, domain.ErrTaskNotFound) {
+					t.Fatalf("error = %v, want %v", err, domain.ErrTaskNotFound)
+				}
+				assertIDs(t, mustList(t, repo), existing...)
+			})
+		}
 	}
 }
 
@@ -350,15 +364,28 @@ func TestTaskRepository_GetByID_TaskCreatedAfterDelete_ReturnsThatTask(t *testin
 
 func TestTaskRepository_List_EmptyRepository_ReturnsEmptySlice(t *testing.T) {
 	t.Parallel()
-	repo := in_memory.NewTaskRepository()
 
-	got, err := repo.List(context.Background())
-
-	if err != nil {
-		t.Fatalf("List returned error %v", err)
+	tests := []struct {
+		name string
+		repo *in_memory.TaskRepository
+	}{
+		{name: "constructed", repo: in_memory.NewTaskRepository()},
+		{name: "zero value", repo: &in_memory.TaskRepository{}},
 	}
-	if got == nil || len(got) != 0 {
-		t.Fatalf("List() = %#v, want an empty non-nil slice", got)
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := tc.repo.List(context.Background())
+
+			if err != nil {
+				t.Fatalf("List returned error %v", err)
+			}
+			if got == nil || len(got) != 0 {
+				t.Fatalf("List() = %#v, want an empty non-nil slice", got)
+			}
+		})
 	}
 }
 
