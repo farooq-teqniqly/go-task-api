@@ -43,6 +43,11 @@ domain concepts. Keep it small: a type that belongs to one context lives in that
   real store later. Do not leak storage types through them.
 - Hooks live in `.githooks/` and are activated with `git config core.hooksPath .githooks`.
   Run that once per clone.
+- Your shell tool does not load `~/.bashrc`, so the
+  [Git Bash race-detector fix](docs/developer-onboarding.md#race-detector-fails-in-git-bash)
+  does not apply to it. Run the race detector as
+  `PATH="/c/msys64/ucrt64/bin:$PATH" go test -race ./...`. A ThreadSanitizer or cgo
+  failure without that prefix is this PATH problem, not a platform limitation.
 
 ## Keeping docs current
 

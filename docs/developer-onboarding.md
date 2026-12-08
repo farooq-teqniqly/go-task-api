@@ -151,7 +151,8 @@ Highlights worth knowing before your first change:
 
 Symptom: `go test -race` fails with only `runtime/cgo: ...cgo.exe: exit status 2`, and
 `gcc` cannot compile even a trivial file, with no error message. The same command works in
-PowerShell.
+PowerShell. It can also fail with `ThreadSanitizer failed to allocate ... (error code: 87)`
+before any test runs; that has the same cause and the same fix.
 
 Cause: Git Bash puts `C:\Program Files\Git\mingw64\bin` first on PATH. Its older
 `libgmp-10.dll`, `libzstd.dll`, and `libwinpthread-1.dll` shadow MSYS2's copies, so GCC's
@@ -170,6 +171,10 @@ esac
 
 Checking for first position, not mere presence, matters: the Windows PATH usually already
 lists `C:\msys64\ucrt64\bin`, just behind Git's directory.
+
+Non-interactive shells, such as scripts and AI agents' shell tools, do not read
+`~/.bashrc` either, so prefix the command there:
+`PATH="/c/msys64/ucrt64/bin:$PATH" go test -race ./...`.
 
 Git hooks are not covered by this fix: git puts its own `mingw64\bin` first when it runs a
 hook, regardless of `~/.bashrc`. The hooks do not use `-race` today; adding it to a hook
