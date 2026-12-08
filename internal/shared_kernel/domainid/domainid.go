@@ -71,18 +71,20 @@ func New(p Prefix) string {
 func Parse(s string, p Prefix) (string, error) {
 	p.mustBeSet()
 
+	// Messages describe the problem without echoing s: it is untrusted input of any length,
+	// and a byte offset into multi-byte text would print as a garbled character.
 	if len(s) != idLength {
-		return "", fmt.Errorf("%w: %q must be %d characters", ErrInvalidID, s, idLength)
+		return "", fmt.Errorf("%w: must be %d characters, got %d bytes", ErrInvalidID, idLength, len(s))
 	}
 	if !strings.EqualFold(s[:PrefixLength], p.value) || s[PrefixLength] != separator {
-		return "", fmt.Errorf("%w: %q must start with %s%c", ErrInvalidID, s, p.value, separator)
+		return "", fmt.Errorf("%w: must start with %s%c", ErrInvalidID, p.value, separator)
 	}
 
 	canonical := []byte(p.value + string(separator) + s[PrefixLength+1:])
 	for i := PrefixLength + 1; i < len(canonical); i++ {
 		c, ok := canonicalChar(canonical[i])
 		if !ok {
-			return "", fmt.Errorf("%w: %q has invalid character %q", ErrInvalidID, s, canonical[i])
+			return "", fmt.Errorf("%w: invalid character at byte %d", ErrInvalidID, i)
 		}
 		canonical[i] = c
 	}
