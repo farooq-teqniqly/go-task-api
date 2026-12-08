@@ -20,6 +20,10 @@ func TestNewTitle_InvalidInput_ReturnsError(t *testing.T) {
 		{name: "whitespace only", input: " \t\n ", wantErr: domain.ErrTitleRequired},
 		{name: "151 characters", input: strings.Repeat("a", 151), wantErr: domain.ErrTitleTooLong},
 		{name: "151 multi-byte characters", input: strings.Repeat("é", 151), wantErr: domain.ErrTitleTooLong},
+		{name: "invalid UTF-8", input: "Buy \xffmilk", wantErr: domain.ErrTitleInvalid},
+		{name: "NUL character", input: "Buy\x00milk", wantErr: domain.ErrTitleInvalid},
+		{name: "embedded newline", input: "Buy\nmilk", wantErr: domain.ErrTitleInvalid},
+		{name: "embedded tab", input: "Buy\tmilk", wantErr: domain.ErrTitleInvalid},
 	}
 
 	for _, tc := range tests {

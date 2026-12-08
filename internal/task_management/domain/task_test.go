@@ -12,6 +12,7 @@ var (
 	createdAt   = time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC)
 	completedAt = createdAt.Add(time.Hour)
 	reopenedAt  = completedAt.Add(time.Hour)
+	laterAt     = reopenedAt.Add(time.Hour)
 )
 
 func mustTitle(t *testing.T, s string) domain.Title {
@@ -55,17 +56,19 @@ func TestNewTask_ZeroValueArgument_ReturnsError(t *testing.T) {
 		name    string
 		title   domain.Title
 		owner   domain.OwnerID
+		now     time.Time
 		wantErr error
 	}{
-		{name: "zero title", title: domain.Title{}, owner: mustOwnerID(t, "USER-7K2QXM9PZT"), wantErr: domain.ErrTitleRequired},
-		{name: "zero owner", title: mustTitle(t, "Buy milk"), owner: domain.OwnerID{}, wantErr: domain.ErrOwnerIDRequired},
+		{name: "zero title", title: domain.Title{}, owner: mustOwnerID(t, "USER-7K2QXM9PZT"), now: createdAt, wantErr: domain.ErrTitleRequired},
+		{name: "zero owner", title: mustTitle(t, "Buy milk"), owner: domain.OwnerID{}, now: createdAt, wantErr: domain.ErrOwnerIDRequired},
+		{name: "zero time", title: mustTitle(t, "Buy milk"), owner: mustOwnerID(t, "USER-7K2QXM9PZT"), now: time.Time{}, wantErr: domain.ErrCreatedAtRequired},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			task, err := domain.NewTask(tc.title, tc.owner, createdAt)
+			task, err := domain.NewTask(tc.title, tc.owner, tc.now)
 
 			if !errors.Is(err, tc.wantErr) {
 				t.Fatalf("NewTask error = %v, want %v", err, tc.wantErr)
@@ -112,7 +115,7 @@ func TestTask_Complete_TransitionsToDone(t *testing.T) {
 		newTask       func(*testing.T) *domain.Task
 		wantUpdatedAt time.Time
 	}{
-		{name: "open task is completed", newTask: newOpenTask, wantUpdatedAt: reopenedAt},
+		{name: "open task is completed", newTask: newOpenTask, wantUpdatedAt: laterAt},
 		{name: "done task is unchanged", newTask: newDoneTask, wantUpdatedAt: completedAt},
 	}
 
@@ -121,7 +124,7 @@ func TestTask_Complete_TransitionsToDone(t *testing.T) {
 			t.Parallel()
 			task := tc.newTask(t)
 
-			task.Complete(reopenedAt)
+			task.Complete(laterAt)
 
 			if task.Status() != domain.Done {
 				t.Errorf("Status() = %v, want Done", task.Status())
@@ -141,7 +144,7 @@ func TestTask_Reopen_TransitionsToOpen(t *testing.T) {
 		newTask       func(*testing.T) *domain.Task
 		wantUpdatedAt time.Time
 	}{
-		{name: "done task is reopened", newTask: newDoneTask, wantUpdatedAt: reopenedAt},
+		{name: "done task is reopened", newTask: newDoneTask, wantUpdatedAt: laterAt},
 		{name: "open task is unchanged", newTask: newOpenTask, wantUpdatedAt: createdAt},
 	}
 
@@ -150,7 +153,7 @@ func TestTask_Reopen_TransitionsToOpen(t *testing.T) {
 			t.Parallel()
 			task := tc.newTask(t)
 
-			task.Reopen(reopenedAt)
+			task.Reopen(laterAt)
 
 			if task.Status() != domain.Open {
 				t.Errorf("Status() = %v, want Open", task.Status())
@@ -162,25 +165,55 @@ func TestTask_Reopen_TransitionsToOpen(t *testing.T) {
 	}
 }
 
+func TestStatus_String_ReturnsName(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		status domain.Status
+		want   string
+	}{
+		{status: domain.Open, want: "open"},
+		{status: domain.Done, want: "done"},
+		{status: domain.Status(99), want: "Status(99)"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.want, func(t *testing.T) {
+			t.Parallel()
+
+			got := tc.status.String()
+
+			if got != tc.want {
+				t.Fatalf("String() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestTask_Equals_ComparesByID(t *testing.T) {
 	t.Parallel()
 	task := newOpenTask(t)
+	unconstructed := &domain.Task{}
 
 	tests := []struct {
 		name  string
+		task  *domain.Task
 		other *domain.Task
 		want  bool
 	}{
-		{name: "same task", other: task, want: true},
-		{name: "different task with same values", other: newOpenTask(t), want: false},
-		{name: "nil", other: nil, want: false},
+		{name: "same task", task: task, other: task, want: true},
+		{name: "different task with same values", task: task, other: newOpenTask(t), want: false},
+		{name: "nil other", task: task, other: nil, want: false},
+		{name: "nil receiver", task: nil, other: task, want: false},
+		{name: "unconstructed tasks", task: unconstructed, other: &domain.Task{}, want: false},
+		{name: "unconstructed task with itself", task: unconstructed, other: unconstructed, want: false},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			got := task.Equals(tc.other)
+			got := tc.task.Equals(tc.other)
 
 			if got != tc.want {
 				t.Fatalf("Equals() = %v, want %v", got, tc.want)
