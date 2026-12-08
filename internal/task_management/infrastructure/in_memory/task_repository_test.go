@@ -3,7 +3,7 @@ package in_memory_test
 import (
 	"context"
 	"errors"
-	"fmt"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -15,7 +15,7 @@ import (
 var (
 	createdAt   = time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC)
 	completedAt = createdAt.Add(time.Hour)
-	reopenedAt  = completedAt.Add(time.Hour)
+	laterAt     = completedAt.Add(time.Hour)
 )
 
 func mustTitle(t *testing.T, s string) domain.Title {
@@ -90,7 +90,7 @@ func ids(tasks []*domain.Task) []domain.TaskID {
 func assertIDs(t *testing.T, got []*domain.Task, want ...*domain.Task) {
 	t.Helper()
 	gotIDs, wantIDs := ids(got), ids(want)
-	if fmt.Sprint(gotIDs) != fmt.Sprint(wantIDs) {
+	if !slices.Equal(gotIDs, wantIDs) {
 		t.Fatalf("task ids = %v, want %v", gotIDs, wantIDs)
 	}
 }
@@ -118,14 +118,18 @@ func TestTaskRepository_Create_ValidInput_StoresOpenTask(t *testing.T) {
 func TestTaskRepository_Create_InvalidInput_ReturnsErrorAndStoresNothing(t *testing.T) {
 	t.Parallel()
 
+	title, owner := mustTitle(t, "Buy milk"), mustOwnerID(t)
+
 	tests := []struct {
 		name    string
 		title   domain.Title
+		owner   domain.OwnerID
 		now     time.Time
 		wantErr error
 	}{
-		{name: "zero title", title: domain.Title{}, now: createdAt, wantErr: domain.ErrTitleRequired},
-		{name: "zero time", title: mustTitle(t, "Buy milk"), now: time.Time{}, wantErr: domain.ErrCreatedAtRequired},
+		{name: "zero title", title: domain.Title{}, owner: owner, now: createdAt, wantErr: domain.ErrTitleRequired},
+		{name: "zero owner", title: title, owner: domain.OwnerID{}, now: createdAt, wantErr: domain.ErrOwnerIDRequired},
+		{name: "zero time", title: title, owner: owner, now: time.Time{}, wantErr: domain.ErrCreatedAtRequired},
 	}
 
 	for _, tc := range tests {
@@ -133,7 +137,7 @@ func TestTaskRepository_Create_InvalidInput_ReturnsErrorAndStoresNothing(t *test
 			t.Parallel()
 			repo := in_memory.NewTaskRepository()
 
-			task, err := repo.Create(context.Background(), tc.title, mustOwnerID(t), tc.now)
+			task, err := repo.Create(context.Background(), tc.title, tc.owner, tc.now)
 
 			if !errors.Is(err, tc.wantErr) {
 				t.Fatalf("Create error = %v, want %v", err, tc.wantErr)
@@ -380,12 +384,15 @@ func TestTaskRepository_Update_KnownStatus_StoresTransition(t *testing.T) {
 		name          string
 		startDone     bool
 		status        domain.Status
+		at            time.Time
 		wantUpdatedAt time.Time
 	}{
-		{name: "open task to done", startDone: false, status: domain.Done, wantUpdatedAt: reopenedAt},
-		{name: "done task to open", startDone: true, status: domain.Open, wantUpdatedAt: reopenedAt},
-		{name: "open task to open is unchanged", startDone: false, status: domain.Open, wantUpdatedAt: createdAt},
-		{name: "done task to done is unchanged", startDone: true, status: domain.Done, wantUpdatedAt: completedAt},
+		{name: "open task to done", startDone: false, status: domain.Done, at: laterAt, wantUpdatedAt: laterAt},
+		{name: "done task to open", startDone: true, status: domain.Open, at: laterAt, wantUpdatedAt: laterAt},
+		{name: "open task to done at its last update time", startDone: false, status: domain.Done, at: createdAt, wantUpdatedAt: createdAt},
+		{name: "open task to open is unchanged", startDone: false, status: domain.Open, at: laterAt, wantUpdatedAt: createdAt},
+		{name: "done task to done is unchanged", startDone: true, status: domain.Done, at: laterAt, wantUpdatedAt: completedAt},
+		{name: "done task to done with an earlier time is unchanged", startDone: true, status: domain.Done, at: createdAt, wantUpdatedAt: completedAt},
 	}
 
 	for _, tc := range tests {
@@ -397,7 +404,7 @@ func TestTaskRepository_Update_KnownStatus_StoresTransition(t *testing.T) {
 				mustUpdate(t, repo, created.ID(), domain.Done, completedAt)
 			}
 
-			returned, err := repo.Update(context.Background(), created.ID(), tc.status, reopenedAt)
+			returned, err := repo.Update(context.Background(), created.ID(), tc.status, tc.at)
 
 			if err != nil {
 				t.Fatalf("Update returned error %v", err)
@@ -433,6 +440,63 @@ func TestTaskRepository_Update_UnknownStatus_ReturnsErrUnknownStatus(t *testing.
 	}
 }
 
+func TestTaskRepository_Update_TimeBeforeLastChange_ReturnsErrorAndChangesNothing(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name          string
+		startDone     bool
+		status        domain.Status
+		at            time.Time
+		wantUpdatedAt time.Time
+	}{
+		{name: "zero time", startDone: false, status: domain.Done, at: time.Time{}, wantUpdatedAt: createdAt},
+		{name: "before creation", startDone: false, status: domain.Done, at: createdAt.Add(-time.Minute), wantUpdatedAt: createdAt},
+		{name: "before completion", startDone: true, status: domain.Open, at: createdAt, wantUpdatedAt: completedAt},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			repo := in_memory.NewTaskRepository()
+			created := mustCreate(t, repo, "Buy milk")
+			wantStatus := domain.Open
+			if tc.startDone {
+				mustUpdate(t, repo, created.ID(), domain.Done, completedAt)
+				wantStatus = domain.Done
+			}
+
+			task, err := repo.Update(context.Background(), created.ID(), tc.status, tc.at)
+
+			if !errors.Is(err, domain.ErrTimeBeforeLastUpdate) {
+				t.Fatalf("Update error = %v, want %v", err, domain.ErrTimeBeforeLastUpdate)
+			}
+			if task != nil {
+				t.Errorf("Update returned a task alongside error %v", err)
+			}
+			stored := mustGet(t, repo, created.ID())
+			if stored.Status() != wantStatus || !stored.UpdatedAt().Equal(tc.wantUpdatedAt) {
+				t.Errorf("stored task = (%v, %v), want (%v, %v)", stored.Status(), stored.UpdatedAt(), wantStatus, tc.wantUpdatedAt)
+			}
+		})
+	}
+}
+
+func TestTaskRepository_ZeroValue_BehavesAsEmptyRepository(t *testing.T) {
+	t.Parallel()
+	repo := &in_memory.TaskRepository{}
+
+	created, err := repo.Create(context.Background(), mustTitle(t, "Buy milk"), mustOwnerID(t), createdAt)
+
+	if err != nil {
+		t.Fatalf("Create returned error %v", err)
+	}
+	if got := mustGet(t, repo, created.ID()); got.ID() != created.ID() {
+		t.Errorf("GetByID ID() = %v, want %v", got.ID(), created.ID())
+	}
+	assertIDs(t, mustList(t, repo), created)
+}
+
 func TestTaskRepository_ConcurrentUse_KeepsEveryTask(t *testing.T) {
 	t.Parallel()
 	const workers = 50
@@ -446,6 +510,15 @@ func TestTaskRepository_ConcurrentUse_KeepsEveryTask(t *testing.T) {
 		wg.Go(func() {
 			created, err := repo.Create(ctx, title, owner, createdAt)
 			if err != nil {
+				errs <- err
+				return
+			}
+			discarded, err := repo.Create(ctx, title, owner, createdAt)
+			if err != nil {
+				errs <- err
+				return
+			}
+			if err := repo.Delete(ctx, discarded.ID()); err != nil {
 				errs <- err
 				return
 			}
