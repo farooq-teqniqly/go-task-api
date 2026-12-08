@@ -8,10 +8,12 @@ commits.
 - **Go** at the version in `go.mod` (`go version` to check).
 - **Git**. On Windows, Git for Windows provides the `sh` the hooks run under.
 - **GitHub CLI (`gh`)**, only if you open or merge pull requests.
-- **A C compiler**, only for `go test -race` (the race detector needs cgo). On Windows,
-  install MSYS2's UCRT64 GCC (`pacman -S mingw-w64-ucrt-x86_64-gcc`) and add
-  `C:\msys64\ucrt64\bin` to your PATH. Git Bash users: see
-  [Race detector fails in Git Bash](#race-detector-fails-in-git-bash).
+- **A C compiler**, only for `go test -race` (the race detector needs cgo). The race
+  detector supports only some platforms; check
+  [its requirements](https://go.dev/doc/articles/race_detector#Requirements) for yours.
+  On Windows x64 (`windows/amd64`), install MSYS2's UCRT64 GCC
+  (`pacman -S mingw-w64-ucrt-x86_64-gcc`) and add `C:\msys64\ucrt64\bin` to your PATH.
+  Git Bash users: see [Race detector fails in Git Bash](#race-detector-fails-in-git-bash).
 
 ## Setup
 
