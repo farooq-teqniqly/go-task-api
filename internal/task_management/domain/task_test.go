@@ -190,6 +190,62 @@ func TestStatus_String_ReturnsName(t *testing.T) {
 	}
 }
 
+func TestParseStatus_KnownName_ReturnsStatus(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		input string
+		want  domain.Status
+	}{
+		{input: "open", want: domain.Open},
+		{input: "done", want: domain.Done},
+		{input: "Open", want: domain.Open},
+		{input: "DONE", want: domain.Done},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.input, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := domain.ParseStatus(tc.input)
+
+			if err != nil {
+				t.Fatalf("ParseStatus(%q) returned error %v", tc.input, err)
+			}
+			if got != tc.want {
+				t.Fatalf("ParseStatus(%q) = %v, want %v", tc.input, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestParseStatus_UnknownName_ReturnsErrUnknownStatus(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		input string
+	}{
+		{name: "empty", input: ""},
+		{name: "other word", input: "closed"},
+		{name: "surrounding whitespace", input: " done "},
+		{name: "formatted unknown status", input: "Status(99)"},
+		{name: "numeric value", input: "1"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := domain.ParseStatus(tc.input)
+
+			if !errors.Is(err, domain.ErrUnknownStatus) {
+				t.Fatalf("ParseStatus(%q) error = %v, want %v", tc.input, err, domain.ErrUnknownStatus)
+			}
+		})
+	}
+}
+
 func TestTask_Equals_ComparesByID(t *testing.T) {
 	t.Parallel()
 	task := newOpenTask(t)

@@ -3,12 +3,18 @@ package domain
 
 import (
 	"errors"
+	"fmt"
 	"strconv"
+	"strings"
 	"time"
 )
 
-// ErrCreatedAtRequired is returned by NewTask when the creation time is the zero time.
-var ErrCreatedAtRequired = errors.New("creation time is required")
+var (
+	// ErrCreatedAtRequired is returned by NewTask when the creation time is the zero time.
+	ErrCreatedAtRequired = errors.New("creation time is required")
+	// ErrUnknownStatus is returned when a status is neither Open nor Done.
+	ErrUnknownStatus = errors.New("unknown status")
+)
 
 // Status is a task's completion state.
 type Status int
@@ -29,6 +35,17 @@ func (s Status) String() string {
 		return "done"
 	}
 	return "Status(" + strconv.Itoa(int(s)) + ")"
+}
+
+// ParseStatus returns the status named s, ignoring case. It returns an error wrapping
+// ErrUnknownStatus if s is neither "open" nor "done".
+func ParseStatus(s string) (Status, error) {
+	for _, status := range []Status{Open, Done} {
+		if strings.EqualFold(s, status.String()) {
+			return status, nil
+		}
+	}
+	return 0, fmt.Errorf("%w: %q", ErrUnknownStatus, s)
 }
 
 // Task is a to-do item owned by a single user. Its status changes only through Complete
