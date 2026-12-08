@@ -98,6 +98,18 @@ If a method body does "if I'm in state X do this, else if state Y do that," the 
 secretly several types. Split on those branches. Each resulting type is smaller and
 testable in isolation. A `switch` over a struct's own state field is the smell.
 
+**Exception: a plain flag.** An `iota` enum is acceptable when all of these hold:
+
+- No state carries data of its own. Every field is meaningful in every state.
+- Every operation is valid in every state.
+- The only branch on the flag is an idempotent guard: "already in the target state,
+  change nothing". That is not state-specific behavior, so it is not the smell above.
+
+`Task.Status` (`Open`/`Done`) in `task_management` qualifies: `Complete` and `Reopen`
+are safe in either state, and both states have the same fields. The moment a state needs
+its own data (a `completedAt`, an assignee) or an operation becomes invalid in some
+state, split into state types per section 2.
+
 ---
 
 ## 5. Operations Must Not Fail on Valid Calls
@@ -150,5 +162,6 @@ Before accepting generated model code, verify:
 - [ ] Each state is a distinct type
 - [ ] Each type only exposes methods valid in that state
 - [ ] Operations return typed outcomes -- no sentinel errors for expected alternate paths
-- [ ] No method with "which state am I in?" branching logic
+- [ ] No method with "which state am I in?" branching logic (an idempotent guard on a
+      plain flag is allowed; see section 4)
 - [ ] Struct fields are unexported so invariants cannot be bypassed from outside the package

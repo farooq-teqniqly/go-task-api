@@ -8,6 +8,12 @@ commits.
 - **Go** at the version in `go.mod` (`go version` to check).
 - **Git**. On Windows, Git for Windows provides the `sh` the hooks run under.
 - **GitHub CLI (`gh`)**, only if you open or merge pull requests.
+- **A C compiler**, only for `go test -race` (the race detector needs cgo). The race
+  detector supports only some platforms; check
+  [its requirements](https://go.dev/doc/articles/race_detector#Requirements) for yours.
+  On Windows x64 (`windows/amd64`), install MSYS2's UCRT64 GCC
+  (`pacman -S mingw-w64-ucrt-x86_64-gcc`) and add `C:\msys64\ucrt64\bin` to your PATH.
+  Git Bash users: see [Race detector fails in Git Bash](#race-detector-fails-in-git-bash).
 
 ## Setup
 
@@ -30,6 +36,8 @@ internal/<context>/
   domain/                        entities, value objects, repository interfaces
   infrastructure/http/           handlers and request/response DTOs
   infrastructure/in_memory/      repository implementations
+internal/shared_kernel/          technical building blocks shared by all contexts
+  domainid/                      PREFIX-BODY Crockford base32 ids, e.g. TASK-7K2QXM9PZT
 ```
 
 Current bounded contexts: `task_management` and `user_management`. Dependencies point
@@ -39,8 +47,45 @@ another context's `domain` package directly.
 Underscores in package names (`task_management`, `in_memory`) are intentional. See
 `CLAUDE-baseline.md`.
 
-The API is at the scaffolding stage: the domain, handler, and repository files are
-placeholders and `cmd/api/main.go` has an empty `main` that does not yet start a server.
+The API is at the scaffolding stage. The `task_management` domain and
+`shared_kernel/domainid` are implemented and tested; the handler, repository, and
+`user_management` files are still placeholders, and `cmd/api/main.go` has an empty `main`
+that does not yet start a server.
+
+## Running tests
+
+Tests use the standard `testing` package; no test framework or runner to install. Run
+from the repo root:
+
+```sh
+go test ./...                                   # every package in the module
+go test ./internal/task_management/domain       # one package
+go test ./internal/task_management/domain -run TestNewTitle   # tests whose names match a regex
+go test ./internal/task_management/domain \
+  -run 'TestNewTitle_InvalidInput_ReturnsError/whitespace_only' # one table subtest
+go test -v ./...                                # list each test and subtest as it runs
+go test -race ./...                             # race detector; needs a C compiler (see Prerequisites)
+go test -cover ./...                            # coverage percentage per package
+```
+
+Notes:
+
+- `./...` means "this directory and everything below it". It is the closest thing to
+  `dotnet test` on a solution.
+- `-run` matches test names by regex, and `/` separates a test from its subtests. Go
+  replaces spaces in subtest names with `_`, so the table case `"whitespace only"` becomes
+  `whitespace_only`.
+- Go caches results of passing tests and prints `(cached)` when nothing they depend on
+  changed. Add `-count=1` to force a rerun.
+- For an HTML coverage report:
+  `go test -coverprofile=coverage.txt ./... && go tool cover -html=coverage.txt`
+  (`coverage.txt` is gitignored).
+- Tests sit next to the code as `*_test.go` and mostly use an external test package
+  (`package domain_test`), so they exercise only the exported API.
+- `go vet ./...` runs the same static checks as the pre-commit hook.
+
+The `pre-push` hook runs `go build ./...` and `go test ./...` for you; it does not run
+`-race` (see [Race detector fails in Git Bash](#race-detector-fails-in-git-bash)).
 
 ## Git hooks
 
@@ -99,3 +144,33 @@ Highlights worth knowing before your first change:
 - Model state as distinct types, not enums; return outcome types for expected alternatives
   and keep `error` for genuine failure.
 - `ctx context.Context` is the first parameter of anything that does I/O.
+
+## Troubleshooting
+
+### Race detector fails in Git Bash
+
+Symptom: `go test -race` fails with only `runtime/cgo: ...cgo.exe: exit status 2`, and
+`gcc` cannot compile even a trivial file, with no error message. The same command works in
+PowerShell.
+
+Cause: Git Bash puts `C:\Program Files\Git\mingw64\bin` first on PATH. Its older
+`libgmp-10.dll`, `libzstd.dll`, and `libwinpthread-1.dll` shadow MSYS2's copies, so GCC's
+`cc1.exe` exits with `0xC0000139` (entry point not found).
+
+Fix: put MSYS2 first in Git Bash by adding this to `~/.bashrc`, and make sure
+`~/.bash_profile` sources `~/.bashrc` (Git Bash starts a login shell, which reads only
+`~/.bash_profile`):
+
+```sh
+case "$PATH" in
+/c/msys64/ucrt64/bin:*) ;;
+*) export PATH="/c/msys64/ucrt64/bin:$PATH" ;;
+esac
+```
+
+Checking for first position, not mere presence, matters: the Windows PATH usually already
+lists `C:\msys64\ucrt64\bin`, just behind Git's directory.
+
+Git hooks are not covered by this fix: git puts its own `mingw64\bin` first when it runs a
+hook, regardless of `~/.bashrc`. The hooks do not use `-race` today; adding it to a hook
+would need the PATH fix inside the hook itself.

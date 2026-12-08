@@ -25,6 +25,17 @@ Contexts today: `task_management`, `user_management`. A context must not import 
 context's `domain` package directly; share identifiers as values or introduce an explicit
 anti-corruption seam.
 
+`internal/shared_kernel/` holds technical building blocks every context may import, never
+domain concepts. Keep it small: a type that belongs to one context lives in that context.
+
+- `shared_kernel/domainid` -- ids are `PREFIX-BODY`: a 4-letter uppercase prefix, a dash,
+  and a 10-character Crockford base32 body (e.g. `TASK-7K2QXM9PZT`). Each context defines
+  its own typed id (a struct with an unexported field) over `domainid.New`/`Parse`;
+  `domainid` holds no context's prefixes. Prefixes in use: `TASK` (task ids); `USER` is
+  reserved for `user_management` user ids, and `task_management`'s `OwnerID` parses it
+  today ahead of that context's `UserID`. When `UserID` is added, it must use the same
+  prefix.
+
 ## Project-specific rules
 
 - Module path: `github.com/farooq-teqniqly/go-task-api`.
