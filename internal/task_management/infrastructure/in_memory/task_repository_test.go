@@ -621,10 +621,25 @@ func TestTaskRepository_ConcurrentUse_KeepsEveryTask(t *testing.T) {
 	owner := mustOwnerID(t, ownerA)
 	errs := make(chan error, workers)
 	var wg sync.WaitGroup
+	shared := mustAdd(t, repo, ownerA, "Contended")
 
-	for range workers {
+	for i := range workers {
 		created, discarded := newTask(t, ownerA, "Buy milk"), newTask(t, ownerA, "Discard me")
 		wg.Go(func() {
+			contended, err := repo.GetByID(ctx, owner, shared.ID())
+			if err != nil {
+				errs <- err
+				return
+			}
+			if i%2 == 0 {
+				contended.Complete(completedAt)
+			} else {
+				contended.Reopen(completedAt)
+			}
+			if err := repo.Save(ctx, contended); err != nil {
+				errs <- err
+				return
+			}
 			for _, task := range []*domain.Task{created, discarded} {
 				if err := repo.Add(ctx, task); err != nil {
 					errs <- err
@@ -656,10 +671,13 @@ func TestTaskRepository_ConcurrentUse_KeepsEveryTask(t *testing.T) {
 		t.Errorf("concurrent call returned error %v", err)
 	}
 	tasks := mustList(t, repo, owner)
-	if len(tasks) != workers {
-		t.Fatalf("List() has %d tasks, want %d", len(tasks), workers)
+	if len(tasks) != workers+1 {
+		t.Fatalf("List() has %d tasks, want %d", len(tasks), workers+1)
 	}
 	for _, task := range tasks {
+		if task.ID() == shared.ID() {
+			continue
+		}
 		if task.Status() != domain.Done {
 			t.Errorf("task %v Status() = %v, want Done", task.ID(), task.Status())
 		}

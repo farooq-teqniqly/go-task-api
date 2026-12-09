@@ -32,9 +32,9 @@ type TaskRepository interface {
 	// Add stores a new task. It returns ErrTaskRequired if task is nil or has no id, and
 	// ErrDuplicateTask if a task with that id is already stored.
 	Add(ctx context.Context, task *Task) error
-	// Save replaces the stored task that has the same id, last write wins. It returns
-	// ErrTaskRequired if task is nil or has no id, and ErrTaskNotFound if no stored task
-	// has that id and owner, so it never recreates a deleted task.
+	// Save replaces the stored task that has the same id and owner, last write wins. It
+	// returns ErrTaskRequired if task is nil or has no id, and ErrTaskNotFound if there is
+	// no such stored task, so it never recreates a deleted task.
 	Save(ctx context.Context, task *Task) error
 	// GetByID returns the owner's task with the given id, or ErrTaskNotFound if there is
 	// none.

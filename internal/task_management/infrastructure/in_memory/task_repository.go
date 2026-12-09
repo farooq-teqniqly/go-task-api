@@ -138,7 +138,7 @@ func (r *TaskRepository) List(ctx context.Context, owner domain.OwnerID) ([]*dom
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
-	tasks := make([]*domain.Task, 0, len(r.tasks))
+	tasks := make([]*domain.Task, 0)
 	for i := range r.tasks {
 		if r.tasks[i].OwnerID() != owner {
 			continue
