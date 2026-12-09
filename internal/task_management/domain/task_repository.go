@@ -3,35 +3,46 @@ package domain
 import (
 	"context"
 	"errors"
-	"time"
 )
 
 var (
-	// ErrTaskNotFound is returned when no task has the requested id.
+	// ErrTaskNotFound is returned when no task of the given owner has the requested id.
 	ErrTaskNotFound = errors.New("task not found")
-	// ErrTimeBeforeLastUpdate is returned when a status change is dated before the task's
-	// last update, including the zero time.
-	ErrTimeBeforeLastUpdate = errors.New("time is before the task's last update")
+	// ErrDuplicateTask is returned by Add when a task with the same id is already stored.
+	ErrDuplicateTask = errors.New("task already exists")
+	// ErrTaskRequired is returned by Add and Save when the task is nil or has no identity,
+	// as a zero-value Task does.
+	ErrTaskRequired = errors.New("task is required")
 )
 
-// TaskRepository stores tasks. Tasks it returns are copies: changing one does not change
-// the stored task and cannot be saved. The only way to change a stored task's status is
-// Update.
+// TaskRepository stores tasks. Tasks it takes and returns are copies: a caller changes a
+// task through Task behaviors such as Complete and Reopen, then persists the change with
+// Save. Changing a task without saving it does not change the stored task.
+//
+// Save is last-write-wins: the repository keeps no version, so a Save made from a stale
+// copy overwrites a newer one. Optimistic concurrency is deliberately not implemented;
+// see https://github.com/farooq-teqniqly/go-task-api/issues/8 for the conditions that
+// call for adding it.
+//
+// Every method returns the context's error, without touching storage, if ctx is done.
+// Reads and deletes are scoped to an owner: another owner's task is reported as
+// ErrTaskNotFound, the same as a missing one, and a zero OwnerID is rejected with
+// ErrOwnerIDRequired.
 type TaskRepository interface {
-	// Create stores a new open task created at now and returns it. It returns the error
-	// from NewTask if the arguments are invalid.
-	Create(ctx context.Context, title Title, owner OwnerID, now time.Time) (*Task, error)
-	// Delete removes the task with the given id. It returns ErrTaskNotFound if there is
+	// Add stores a new task. It returns ErrTaskRequired if task is nil or has no id, and
+	// ErrDuplicateTask if a task with that id is already stored.
+	Add(ctx context.Context, task *Task) error
+	// Save replaces the stored task that has the same id, last write wins. It returns
+	// ErrTaskRequired if task is nil or has no id, and ErrTaskNotFound if no stored task
+	// has that id and owner, so it never recreates a deleted task.
+	Save(ctx context.Context, task *Task) error
+	// GetByID returns the owner's task with the given id, or ErrTaskNotFound if there is
 	// none.
-	Delete(ctx context.Context, id TaskID) error
-	// GetByID returns the task with the given id, or ErrTaskNotFound if there is none.
-	GetByID(ctx context.Context, id TaskID) (*Task, error)
-	// List returns every task in creation order, or an empty slice if there are none.
-	List(ctx context.Context) ([]*Task, error)
-	// Update moves the task with the given id to status at now and returns it. Moving a
-	// task to the status it already has changes nothing, whatever now is. It returns
-	// ErrUnknownStatus if status is neither Open nor Done, ErrTaskNotFound if there is no
-	// such task, and ErrTimeBeforeLastUpdate if a change is dated before the task's last
-	// update.
-	Update(ctx context.Context, id TaskID, status Status, now time.Time) (*Task, error)
+	GetByID(ctx context.Context, owner OwnerID, id TaskID) (*Task, error)
+	// List returns the owner's tasks in the order they were added, or an empty slice if
+	// there are none.
+	List(ctx context.Context, owner OwnerID) ([]*Task, error)
+	// Delete removes the owner's task with the given id. It returns ErrTaskNotFound if
+	// there is none.
+	Delete(ctx context.Context, owner OwnerID, id TaskID) error
 }

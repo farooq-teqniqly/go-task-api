@@ -100,23 +100,34 @@ func (t *Task) CreatedAt() time.Time { return t.createdAt }
 // UpdatedAt returns when the task last changed.
 func (t *Task) UpdatedAt() time.Time { return t.updatedAt }
 
-// Complete marks the task done at the given time. Completing a done task changes nothing,
-// so a repeated request is safe.
+// Complete marks the task done at the given time. If at is before the task's last update,
+// including the zero time, the last update time is used instead, so updatedAt never moves
+// backward. Completing a done task changes nothing, including updatedAt, so a repeated
+// request is safe. It never fails.
 func (t *Task) Complete(at time.Time) {
 	if t.status == Done {
 		return
 	}
 	t.status = Done
-	t.updatedAt = at
+	t.touch(at)
 }
 
-// Reopen marks the task open again at the given time. Reopening an open task changes
-// nothing, so a repeated request is safe.
+// Reopen marks the task open again at the given time. If at is before the task's last
+// update, including the zero time, the last update time is used instead, so updatedAt
+// never moves backward. Reopening an open task changes nothing, including updatedAt, so a
+// repeated request is safe. It never fails.
 func (t *Task) Reopen(at time.Time) {
 	if t.status == Open {
 		return
 	}
 	t.status = Open
+	t.touch(at)
+}
+
+func (t *Task) touch(at time.Time) {
+	if at.Before(t.updatedAt) {
+		return
+	}
 	t.updatedAt = at
 }
 
