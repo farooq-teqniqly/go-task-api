@@ -1,0 +1,23 @@
+meta {
+  name: Get completed task
+  type: http
+  seq: 5
+}
+
+get {
+  url: {{baseUrl}}/tasks/{{taskId}}
+  body: none
+  auth: none
+}
+
+headers {
+  X-Owner-ID: {{ownerId}}
+}
+
+tests {
+  test("the completion was saved", function () {
+    expect(res.status).to.equal(200);
+    expect(res.body.id).to.equal(bru.getVar("taskId"));
+    expect(res.body.status).to.equal("done");
+  });
+}

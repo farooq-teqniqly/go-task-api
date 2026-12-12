@@ -147,7 +147,8 @@ The `pre-push` hook runs `go build ./...` and `go test ./...` for you; it does n
 ## End-to-end tests with Bruno
 
 The collection in [`bruno/`](../bruno) calls a running API: it creates a task, lists, gets,
-completes, reopens, and deletes it, checks the 404, 401, and 400 errors, and fetches the
+completes, reopens, and deletes it, reading it back after completing and reopening to prove
+each change was saved. It also checks the 404, 401, and 400 errors, and fetches the
 OpenAPI document. Each run creates its own task and deletes it, so you can run it again
 without editing anything. Neither `go test` nor the git hooks run it.
 
