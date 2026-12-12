@@ -70,8 +70,18 @@ func TestMount_Get_ServesTheDocumentAsItDescribesItself(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the document does not describe its own route: %v", err)
 	}
+	// The GET carries no headers, so this fails if the document asks for any, or for a body.
+	request := &openapi3filter.RequestValidationInput{Request: req, PathParams: params, Route: route}
+	if err := openapi3filter.ValidateRequest(context.Background(), request); err != nil {
+		t.Errorf("a plain GET does not match the document: %v", err)
+	}
+	// ValidateResponse accepts any body for a response that documents no content.
+	ok := route.Operation.Responses.Status(http.StatusOK)
+	if ok == nil || ok.Value.Content["application/yaml"] == nil || ok.Value.Content["application/yaml"].Schema == nil {
+		t.Error("the document's 200 declares no application/yaml schema")
+	}
 	response := &openapi3filter.ResponseValidationInput{
-		RequestValidationInput: &openapi3filter.RequestValidationInput{Request: req, PathParams: params, Route: route},
+		RequestValidationInput: request,
 		Status:                 rec.Code,
 		Header:                 rec.Result().Header,
 		Options:                &openapi3filter.Options{IncludeResponseStatus: true},
@@ -82,21 +92,32 @@ func TestMount_Get_ServesTheDocumentAsItDescribesItself(t *testing.T) {
 	}
 }
 
-func TestMount_MethodAndPath_ReturnsStatus(t *testing.T) {
+func TestMount_MethodAndPath_ReturnsStatusAndHeaders(t *testing.T) {
 	t.Parallel()
 
+	served := map[string]string{
+		"Content-Type":           "application/yaml",
+		"Cache-Control":          "no-store",
+		"X-Content-Type-Options": "nosniff",
+	}
+	refused := map[string]string{
+		"Allow":                  "GET, HEAD",
+		"Content-Type":           "text/plain; charset=utf-8",
+		"Cache-Control":          "no-store",
+		"X-Content-Type-Options": "nosniff",
+	}
 	tests := []struct {
-		name   string
-		method string
-		target string
-		want   int
-		allow  string
+		name    string
+		method  string
+		target  string
+		want    int
+		headers map[string]string // a header not listed must be absent
 	}{
-		{"head", http.MethodHead, "/openapi.yaml", http.StatusOK, ""},
-		{"post", http.MethodPost, "/openapi.yaml", http.StatusMethodNotAllowed, "GET, HEAD"},
-		{"delete", http.MethodDelete, "/openapi.yaml", http.StatusMethodNotAllowed, "GET, HEAD"},
-		{"another path", http.MethodGet, "/tasks", http.StatusTeapot, ""},
-		{"longer path", http.MethodGet, "/openapi.yaml/x", http.StatusTeapot, ""},
+		{"head", http.MethodHead, "/openapi.yaml", http.StatusOK, served},
+		{"post", http.MethodPost, "/openapi.yaml", http.StatusMethodNotAllowed, refused},
+		{"delete", http.MethodDelete, "/openapi.yaml", http.StatusMethodNotAllowed, refused},
+		{"another path", http.MethodGet, "/tasks", http.StatusTeapot, nil},
+		{"longer path", http.MethodGet, "/openapi.yaml/x", http.StatusTeapot, nil},
 	}
 
 	for _, tt := range tests {
@@ -108,8 +129,10 @@ func TestMount_MethodAndPath_ReturnsStatus(t *testing.T) {
 			if rec.Code != tt.want {
 				t.Errorf("status = %d, want %d", rec.Code, tt.want)
 			}
-			if got := rec.Result().Header.Get("Allow"); got != tt.allow {
-				t.Errorf("Allow = %q, want %q", got, tt.allow)
+			for _, name := range []string{"Allow", "Content-Type", "Cache-Control", "X-Content-Type-Options"} {
+				if got := rec.Result().Header.Get(name); got != tt.headers[name] {
+					t.Errorf("%s = %q, want %q", name, got, tt.headers[name])
+				}
 			}
 		})
 	}
