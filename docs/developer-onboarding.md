@@ -234,7 +234,7 @@ manual dispatch.
 
 | Job | Does |
 |-----|------|
-| `changes` | Detects whether anything that can affect the build changed |
+| `changes` | On pull requests, detects whether anything that can affect the build changed |
 | `build` | `gofmt -l`, `go vet`, `go build`, `go test` with the race detector and coverage |
 | `analyze` | After `build` passes, sends the sources and coverage to SonarQube Cloud on a separate runner and waits for the quality gate |
 | `e2e` | Builds and starts the API, then runs the [Bruno collection](#end-to-end-tests-with-bruno) against it |
@@ -242,8 +242,9 @@ manual dispatch.
 
 Notes:
 
-- `build`, `e2e`, and `workflow-lint` are skipped for changes that touch none of the paths listed in
-  the `changes` job, such as docs-only PRs. That list repeats `code_pattern` in
+- `build`, `e2e`, and `workflow-lint` are skipped for pull requests that touch none of the paths listed
+  in the `changes` job, such as docs-only ones. Pushes to `main` and manual runs skip nothing,
+  so a docs-only merge cannot hide an earlier failure. That list repeats `code_pattern` in
   [`pre-push`](../.githooks/pre-push) and adds `bruno/` and the CI files, so change both
   together.
 - `analyze` runs for pull requests from this repository and for runs on `main`. Pull requests

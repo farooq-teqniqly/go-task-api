@@ -15,25 +15,19 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
-      contents: read
       pull-requests: read
     outputs:
-      code: ${{ github.event_name == 'workflow_dispatch' && 'true' || steps.filter.outputs.code }}
+      code: ${{ github.event_name != 'pull_request' && 'true' || steps.filter.outputs.code }}
 
     steps:
-      # On pull_request the filter asks the GitHub API and needs no working tree.
-      # On push it diffs with git against the commit that was on main before.
-      - name: Checkout code
-        if: github.event_name == 'push'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-
+      # Only pull requests are filtered, through the GitHub API, so no checkout is needed. A
+      # push to main runs everything: compared with the previous tip, a docs-only merge would
+      # report success over an earlier run that failed.
       # Mirrors code_pattern in .githooks/pre-push, plus bruno/ and the files that
       # configure CI.
       - name: Detect build-relevant changes
         id: filter
-        if: github.event_name != 'workflow_dispatch'
+        if: github.event_name == 'pull_request'
         uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         with:
           filters: |
