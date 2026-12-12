@@ -9,5 +9,6 @@ prerequisites, setup, project layout, git hooks, and commit conventions.
 
 ## Continuous integration
 
-Pull requests and pushes to `main` are built, tested, and analyzed by SonarQube Cloud. See
+GitHub Actions builds, tests, and analyzes changes with SonarQube Cloud. Docs-only pull requests
+are skipped and fork pull requests are not analyzed; see
 [Continuous integration](docs/developer-onboarding.md#continuous-integration).
