@@ -551,6 +551,67 @@ func TestTaskHandler_AnyResponse_SetsSecurityAndCacheHeaders(t *testing.T) {
 	}
 }
 
+// overlappingRepository runs afterGet once, between a request's load and its next step, so
+// a test can interleave a second request at that point.
+type overlappingRepository struct {
+	domain.TaskRepository
+	afterGet func()
+}
+
+func (r *overlappingRepository) GetByID(ctx context.Context, owner domain.OwnerID, id domain.TaskID) (*domain.Task, error) {
+	task, err := r.TaskRepository.GetByID(ctx, owner, id)
+	if hook := r.afterGet; hook != nil {
+		r.afterGet = nil
+		hook()
+	}
+
+	return task, err
+}
+
+func TestTaskHandler_Transition_NoOpOverlappingChange_KeepsTheChange(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name          string
+		completeFirst bool
+		noOp          string
+		change        string
+		wantStatus    string
+	}{
+		{"reopen overlapping a complete", false, "reopen", "complete", "done"},
+		{"complete overlapping a reopen", true, "complete", "reopen", "open"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			now := fixedNow
+			repo := &overlappingRepository{TaskRepository: in_memory.NewTaskRepository()}
+			taskHandler, err := taskhttp.NewTaskHandler(repo, func() time.Time { return now })
+			if err != nil {
+				t.Fatalf("NewTaskHandler() error = %v", err)
+			}
+			h := taskHandler.Routes()
+			target := "/tasks/" + createTask(t, h, ownerA, "Race me").ID
+			if tt.completeFirst {
+				do(t, h, http.MethodPost, target+"/complete", ownerA, "")
+			}
+			repo.afterGet = func() {
+				now = fixedNow.Add(time.Hour)
+				do(t, h, http.MethodPost, target+"/"+tt.change, ownerA, "")
+			}
+
+			do(t, h, http.MethodPost, target+"/"+tt.noOp, ownerA, "")
+
+			stored := decodeTask(t, do(t, h, http.MethodGet, target, ownerA, ""))
+			if stored.Status != tt.wantStatus || stored.UpdatedAt != "2026-01-02T04:04:05Z" {
+				t.Errorf("stored status, updated_at = %q, %q; want %q, 2026-01-02T04:04:05Z",
+					stored.Status, stored.UpdatedAt, tt.wantStatus)
+			}
+		})
+	}
+}
+
 type failingAddRepository struct {
 	domain.TaskRepository
 	err error

@@ -146,8 +146,9 @@ func ownerAndTaskID(r *nethttp.Request) (domain.OwnerID, domain.TaskID, error) {
 }
 
 // transition returns the handler for POST /tasks/{id}/complete or /reopen, depending on
-// act. It loads the owner's task, applies act at the current time and saves it. Both
-// transitions are idempotent, so it returns 200 with the task even when nothing changed,
+// act. It loads the owner's task, applies act at the current time and saves it if that
+// changed anything: saving an unchanged copy could overwrite a change made since the load.
+// Both transitions are idempotent, so it returns 200 with the task even when nothing changed,
 // 400 if the id is malformed, 401 if the owner header is missing or malformed, and 404 if
 // the owner has no such task.
 func (h *TaskHandler) transition(act func(*domain.Task, time.Time)) nethttp.HandlerFunc {
@@ -164,11 +165,14 @@ func (h *TaskHandler) transition(act func(*domain.Task, time.Time)) nethttp.Hand
 			return
 		}
 
+		before := *task
 		act(task, h.now())
 
-		if err := h.repo.Save(r.Context(), task); err != nil {
-			fail(w, r, err)
-			return
+		if *task != before {
+			if err := h.repo.Save(r.Context(), task); err != nil {
+				fail(w, r, err)
+				return
+			}
 		}
 
 		writeJSON(w, nethttp.StatusOK, toTaskResponse(task))
