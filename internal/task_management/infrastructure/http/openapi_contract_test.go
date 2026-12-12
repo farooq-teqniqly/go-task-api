@@ -102,11 +102,18 @@ func (c contract) check(t testing.TB, r *http.Request, sent []byte, rec *httptes
 		}
 	}
 
+	// Checked here because kin-openapi accepts 301, 304, 307 and 308 whether or not they
+	// are documented.
+	documented := route.Operation.Responses.Status(rec.Code)
+	if documented == nil {
+		t.Errorf("%s: %d response is not documented", name, rec.Code)
+		return
+	}
+
 	response := &openapi3filter.ResponseValidationInput{
 		RequestValidationInput: request,
 		Status:                 rec.Code,
 		Header:                 rec.Result().Header,
-		Options:                &openapi3filter.Options{IncludeResponseStatus: true},
 	}
 	response.SetBodyBytes(rec.Body.Bytes())
 	if err := openapi3filter.ValidateResponse(context.Background(), response); err != nil {
@@ -114,8 +121,7 @@ func (c contract) check(t testing.TB, r *http.Request, sent []byte, rec *httptes
 	}
 
 	// kin-openapi accepts any body for a response that documents no content.
-	documented := route.Operation.Responses.Status(rec.Code)
-	if documented != nil && len(documented.Value.Content) == 0 && rec.Body.Len() > 0 {
+	if len(documented.Value.Content) == 0 && rec.Body.Len() > 0 {
 		t.Errorf("%s: %d response has body %q, the spec documents none", name, rec.Code, rec.Body)
 	}
 }
@@ -199,6 +205,15 @@ func TestContractChecked_ResponseOutsideTheSpec_ReportsFailure(t *testing.T) {
 				_, _ = io.WriteString(w, "[]") // a recorder write does not fail
 			},
 			want: "Content-Type",
+		},
+		{
+			name:   "redirect the spec does not document",
+			method: http.MethodGet,
+			respond: func(w http.ResponseWriter) {
+				w.Header().Set("Location", "/tasks")
+				w.WriteHeader(http.StatusTemporaryRedirect)
+			},
+			want: "307 response is not documented",
 		},
 	}
 
