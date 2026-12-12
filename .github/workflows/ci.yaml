@@ -123,8 +123,12 @@ jobs:
           name: coverage
           path: ${{ runner.temp }}/coverage
 
+      # Removed first: cp writes through a symlink, so a tracked coverage.out link could
+      # overwrite another file, such as the scanner settings.
       - name: Add coverage to the workspace
-        run: cp "$RUNNER_TEMP/coverage/coverage.out" coverage.out
+        run: |
+          rm -rf coverage.out
+          cp "$RUNNER_TEMP/coverage/coverage.out" coverage.out
 
       - name: Validate SONAR_TOKEN
         env:
