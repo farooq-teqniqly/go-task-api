@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"testing"
 
 	"github.com/farooq-teqniqly/go-task-api/internal/openapi"
@@ -41,6 +42,7 @@ func TestMount_Get_ServesTheDocumentAsItDescribesItself(t *testing.T) {
 	}
 	headers := map[string]string{
 		"Content-Type":           "application/yaml",
+		"Content-Length":         strconv.Itoa(len(file)),
 		"Cache-Control":          "no-store",
 		"X-Content-Type-Options": "nosniff",
 	}
@@ -95,8 +97,13 @@ func TestMount_Get_ServesTheDocumentAsItDescribesItself(t *testing.T) {
 func TestMount_MethodAndPath_ReturnsStatusAndHeaders(t *testing.T) {
 	t.Parallel()
 
+	file, err := os.ReadFile("openapi.yaml")
+	if err != nil {
+		t.Fatalf("reading the document: %v", err)
+	}
 	served := map[string]string{
 		"Content-Type":           "application/yaml",
+		"Content-Length":         strconv.Itoa(len(file)),
 		"Cache-Control":          "no-store",
 		"X-Content-Type-Options": "nosniff",
 	}
@@ -129,7 +136,7 @@ func TestMount_MethodAndPath_ReturnsStatusAndHeaders(t *testing.T) {
 			if rec.Code != tt.want {
 				t.Errorf("status = %d, want %d", rec.Code, tt.want)
 			}
-			for _, name := range []string{"Allow", "Content-Type", "Cache-Control", "X-Content-Type-Options"} {
+			for _, name := range []string{"Allow", "Content-Type", "Content-Length", "Cache-Control", "X-Content-Type-Options"} {
 				if got := rec.Result().Header.Get(name); got != tt.headers[name] {
 					t.Errorf("%s = %q, want %q", name, got, tt.headers[name])
 				}

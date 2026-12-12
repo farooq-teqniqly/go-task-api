@@ -6,6 +6,7 @@ import (
 	_ "embed" // for go:embed
 	"log/slog"
 	"net/http"
+	"strconv"
 )
 
 const path = "/openapi.yaml"
@@ -35,6 +36,8 @@ func Mount(next http.Handler) http.Handler {
 		}
 
 		w.Header().Set("Content-Type", "application/yaml")
+		// Without it net/http chunks a GET this large and tells a HEAD nothing about the size.
+		w.Header().Set("Content-Length", strconv.Itoa(len(document)))
 		if _, err := w.Write(document); err != nil {
 			slog.Warn("writing the OpenAPI document", "error", err)
 		}
