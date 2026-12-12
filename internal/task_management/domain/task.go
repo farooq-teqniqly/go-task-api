@@ -50,6 +50,10 @@ func ParseStatus(s string) (Status, error) {
 
 // Task is a to-do item owned by a single user. Its status changes only through Complete
 // and Reopen.
+//
+// Repositories copy a Task by value to keep stored state apart from the caller's pointer.
+// That is safe only while every field is a value, so a field that holds a slice, map or
+// pointer needs an explicit copy in each repository first.
 type Task struct {
 	id        TaskID
 	title     Title
@@ -100,23 +104,34 @@ func (t *Task) CreatedAt() time.Time { return t.createdAt }
 // UpdatedAt returns when the task last changed.
 func (t *Task) UpdatedAt() time.Time { return t.updatedAt }
 
-// Complete marks the task done at the given time. Completing a done task changes nothing,
-// so a repeated request is safe.
+// Complete marks the task done at the given time. If at is before the task's last update,
+// including the zero time, the last update time is used instead, so Complete never moves
+// updatedAt backward. Completing a done task changes nothing, including updatedAt, so a
+// repeated request is safe. It never fails.
 func (t *Task) Complete(at time.Time) {
 	if t.status == Done {
 		return
 	}
 	t.status = Done
-	t.updatedAt = at
+	t.touch(at)
 }
 
-// Reopen marks the task open again at the given time. Reopening an open task changes
-// nothing, so a repeated request is safe.
+// Reopen marks the task open again at the given time. If at is before the task's last
+// update, including the zero time, the last update time is used instead, so Reopen never
+// moves updatedAt backward. Reopening an open task changes nothing, including updatedAt,
+// so a repeated request is safe. It never fails.
 func (t *Task) Reopen(at time.Time) {
 	if t.status == Open {
 		return
 	}
 	t.status = Open
+	t.touch(at)
+}
+
+func (t *Task) touch(at time.Time) {
+	if at.Before(t.updatedAt) {
+		return
+	}
 	t.updatedAt = at
 }
 

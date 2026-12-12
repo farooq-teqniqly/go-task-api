@@ -165,6 +165,70 @@ func TestTask_Reopen_TransitionsToOpen(t *testing.T) {
 	}
 }
 
+func TestTask_StatusChangeBeforeLastUpdate_ClampsToLastUpdate(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		newTask    func(*testing.T) *domain.Task
+		change     func(*domain.Task, time.Time)
+		at         time.Time
+		wantStatus domain.Status
+	}{
+		{name: "complete at zero time", newTask: newOpenTask, change: (*domain.Task).Complete, at: time.Time{}, wantStatus: domain.Done},
+		{name: "complete before creation", newTask: newOpenTask, change: (*domain.Task).Complete, at: createdAt.Add(-time.Minute), wantStatus: domain.Done},
+		{name: "reopen at zero time", newTask: newDoneTask, change: (*domain.Task).Reopen, at: time.Time{}, wantStatus: domain.Open},
+		{name: "reopen before completion", newTask: newDoneTask, change: (*domain.Task).Reopen, at: createdAt, wantStatus: domain.Open},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			task := tc.newTask(t)
+			before := task.UpdatedAt()
+
+			tc.change(task, tc.at)
+
+			if task.Status() != tc.wantStatus {
+				t.Errorf("Status() = %v, want %v", task.Status(), tc.wantStatus)
+			}
+			if !task.UpdatedAt().Equal(before) {
+				t.Errorf("UpdatedAt() = %v, want %v", task.UpdatedAt(), before)
+			}
+		})
+	}
+}
+
+func TestTask_NoOpStatusChange_LeavesUpdatedAtUnchanged(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		newTask func(*testing.T) *domain.Task
+		change  func(*domain.Task, time.Time)
+		at      time.Time
+	}{
+		{name: "complete a done task with a later time", newTask: newDoneTask, change: (*domain.Task).Complete, at: laterAt},
+		{name: "complete a done task with the zero time", newTask: newDoneTask, change: (*domain.Task).Complete, at: time.Time{}},
+		{name: "reopen an open task with a later time", newTask: newOpenTask, change: (*domain.Task).Reopen, at: laterAt},
+		{name: "reopen an open task with the zero time", newTask: newOpenTask, change: (*domain.Task).Reopen, at: time.Time{}},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			task := tc.newTask(t)
+			wantStatus, wantUpdatedAt := task.Status(), task.UpdatedAt()
+
+			tc.change(task, tc.at)
+
+			if task.Status() != wantStatus || !task.UpdatedAt().Equal(wantUpdatedAt) {
+				t.Errorf("task = (%v, %v), want (%v, %v)", task.Status(), task.UpdatedAt(), wantStatus, wantUpdatedAt)
+			}
+		})
+	}
+}
+
 func TestStatus_String_ReturnsName(t *testing.T) {
 	t.Parallel()
 
