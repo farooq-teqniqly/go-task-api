@@ -1,0 +1,25 @@
+meta {
+  name: List tasks
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{baseUrl}}/tasks
+  body: none
+  auth: none
+}
+
+headers {
+  X-Owner-ID: {{ownerId}}
+}
+
+tests {
+  test("returns 200", function () {
+    expect(res.status).to.equal(200);
+  });
+
+  test("includes the created task", function () {
+    expect(res.body.map((t) => t.id)).to.include(bru.getVar("taskId"));
+  });
+}

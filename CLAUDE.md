@@ -25,6 +25,9 @@ Contexts today: `task_management`, `user_management`. A context must not import 
 context's `domain` package directly; share identifiers as values or introduce an explicit
 anti-corruption seam.
 
+`bruno/` holds the Bruno collection that tests a running API end to end; see
+[End-to-end tests with Bruno](docs/developer-onboarding.md#end-to-end-tests-with-bruno).
+
 `internal/openapi/` is not a context: it holds the API's OpenAPI document and serves it.
 
 `internal/shared_kernel/` holds technical building blocks every context may import, never

@@ -1,0 +1,18 @@
+meta {
+  name: Get OpenAPI document
+  type: http
+  seq: 10
+}
+
+get {
+  url: {{baseUrl}}/openapi.yaml
+  body: none
+  auth: none
+}
+
+tests {
+  test("returns 200 as application/yaml without X-Owner-ID", function () {
+    expect(res.status).to.equal(200);
+    expect(res.getHeader("content-type")).to.equal("application/yaml");
+  });
+}

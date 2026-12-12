@@ -1,0 +1,23 @@
+meta {
+  name: Reopen task
+  type: http
+  seq: 5
+}
+
+post {
+  url: {{baseUrl}}/tasks/{{taskId}}/reopen
+  body: none
+  auth: none
+}
+
+headers {
+  X-Owner-ID: {{ownerId}}
+}
+
+tests {
+  test("returns 200 with the created task, open", function () {
+    expect(res.status).to.equal(200);
+    expect(res.body.id).to.equal(bru.getVar("taskId"));
+    expect(res.body.status).to.equal("open");
+  });
+}

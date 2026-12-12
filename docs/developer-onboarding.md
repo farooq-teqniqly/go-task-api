@@ -3,11 +3,29 @@
 Get a working checkout, understand the layout, and know what the git hooks will do to your
 commits.
 
+## Contents
+
+- [Prerequisites](#prerequisites)
+- [Setup](#setup)
+- [Project layout](#project-layout)
+- [Running the API](#running-the-api)
+- [Running tests](#running-tests)
+- [End-to-end tests with Bruno](#end-to-end-tests-with-bruno)
+- [Adding an endpoint](#adding-an-endpoint)
+- [Git hooks](#git-hooks)
+- [Commit messages](#commit-messages)
+- [Pull requests](#pull-requests)
+- [Conventions](#conventions)
+- [Troubleshooting](#troubleshooting)
+  - [Race detector fails in Git Bash](#race-detector-fails-in-git-bash)
+
 ## Prerequisites
 
 - **Go** at the version in `go.mod` (`go version` to check).
 - **Git**. On Windows, Git for Windows provides the `sh` the hooks run under.
 - **GitHub CLI (`gh`)**, only if you open or merge pull requests.
+- **[Bruno](https://www.usebruno.com/)**, the app or the CLI, only to run the
+  [end-to-end tests](#end-to-end-tests-with-bruno).
 - **A C compiler**, only for `go test -race` (the race detector needs cgo). The race
   detector supports only some platforms; check
   [its requirements](https://go.dev/doc/articles/race_detector#Requirements) for yours.
@@ -31,6 +49,7 @@ it, none of the checks below run locally.
 ## Project layout
 
 ```
+bruno/                           Bruno collection: end-to-end tests against a running API
 cmd/api/                         composition root; the only place concrete types are wired
 internal/<context>/
   domain/                        entities, value objects, repository interfaces
@@ -125,6 +144,31 @@ Notes:
 The `pre-push` hook runs `go build ./...` and `go test ./...` for you; it does not run
 `-race` (see [Race detector fails in Git Bash](#race-detector-fails-in-git-bash)).
 
+## End-to-end tests with Bruno
+
+The collection in [`bruno/`](../bruno) calls a running API: it creates a task, lists, gets,
+completes, reopens, and deletes it, checks the 404, 401, and 400 errors, and fetches the
+OpenAPI document. Each run creates its own task and deletes it, so you can run it again
+without editing anything. Neither `go test` nor the git hooks run it.
+
+Start the API first ([Running the API](#running-the-api)), then pick one:
+
+- **App:** choose Open Collection, select the `bruno` folder, pick the `local`
+  environment, and run the collection. To try requests one at a time, send
+  `Create task` first: it stores the id that the task requests use.
+- **Command line:**
+
+  ```sh
+  npm install -g @usebruno/cli   # once; needs Node.js
+  cd bruno
+  bru run --env local
+  ```
+
+[`local.bru`](../bruno/environments/local.bru) holds the base URL and the owner id. The URL
+uses `127.0.0.1` rather than `localhost` because the Bruno CLI may try only `::1` for
+`localhost`, where the API does not listen by default. For another port, add
+`--env-var baseUrl=http://127.0.0.1:9000`.
+
 ## Adding an endpoint
 
 Work test first, so the contract check covers the new route from the start:
@@ -138,6 +182,7 @@ Work test first, so the contract check covers the new route from the start:
    `newTestHandler`, `newTestHandlerWithClock`, or `newRoutes`; a test that calls
    `h.Routes()` directly skips validation. Run the tests and see them fail.
 4. Register the route, write the handler, and run the tests again.
+5. Add a request to the [Bruno collection](#end-to-end-tests-with-bruno) and run it.
 
 The check cannot see everything:
 
