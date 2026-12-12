@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/farooq-teqniqly/go-task-api/internal/task_management/domain"
@@ -81,7 +82,8 @@ func decodeTask(t *testing.T, rec *httptest.ResponseRecorder) taskResponse {
 
 func TestTaskHandler_Create_ValidRequest_ReturnsCreatedTask(t *testing.T) {
 	t.Parallel()
-	h := newTestHandler(t)
+	// A clock outside UTC shows that the response converts timestamps.
+	h := newTestHandlerWithClock(t, func() time.Time { return fixedNow.In(time.FixedZone("UTC-5", -5*60*60)) })
 
 	rec := do(t, h, http.MethodPost, "/tasks", ownerA, `{"title":"  Write the handler  "}`)
 
@@ -365,14 +367,29 @@ func TestTaskHandler_List_Scenarios_ReturnsOwnersTasksInOrder(t *testing.T) {
 	}
 }
 
-func TestTaskHandler_List_NoTasks_ReturnsEmptyArrayNotNull(t *testing.T) {
+func TestTaskHandler_List_InvalidOwner_ReturnsProblem(t *testing.T) {
 	t.Parallel()
-	h := newTestHandler(t)
 
-	rec := do(t, h, http.MethodGet, "/tasks", ownerA, "")
+	tests := []struct {
+		name  string
+		owner string
+	}{
+		{"missing owner header", ""},
+		{"malformed owner header", "not-an-owner"},
+	}
 
-	if got := strings.TrimSpace(rec.Body.String()); got != "[]" {
-		t.Errorf("body = %q, want []", got)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h := newTestHandler(t)
+
+			rec := do(t, h, http.MethodGet, "/tasks", tt.owner, "")
+
+			assertProblem(t, rec, problemResponse{
+				Type: "about:blank", Title: "Unauthorized", Status: 401,
+				Detail: "a valid X-Owner-ID header is required", Instance: "/tasks",
+			})
+		})
 	}
 }
 
@@ -623,44 +640,110 @@ func TestTaskHandler_Transition_NoOpOverlappingChange_KeepsTheChange(t *testing.
 	}
 }
 
-type failingAddRepository struct {
+// failingRepository returns the configured error from a method and otherwise behaves like
+// the repository it wraps.
+type failingRepository struct {
 	domain.TaskRepository
-	err error
+	addErr, listErr, saveErr error
 }
 
-func (r failingAddRepository) Add(context.Context, *domain.Task) error { return r.err }
+func (r *failingRepository) Add(ctx context.Context, task *domain.Task) error {
+	if r.addErr != nil {
+		return r.addErr
+	}
+	return r.TaskRepository.Add(ctx, task)
+}
 
-func TestTaskHandler_Create_UnexpectedFailure_ReturnsGeneric500WithoutLeaking(t *testing.T) {
+func (r *failingRepository) List(ctx context.Context, owner domain.OwnerID) ([]*domain.Task, error) {
+	if r.listErr != nil {
+		return nil, r.listErr
+	}
+	return r.TaskRepository.List(ctx, owner)
+}
+
+func (r *failingRepository) Save(ctx context.Context, task *domain.Task) error {
+	if r.saveErr != nil {
+		return r.saveErr
+	}
+	return r.TaskRepository.Save(ctx, task)
+}
+
+func TestTaskHandler_UnexpectedFailure_ReturnsGeneric500WithoutLeaking(t *testing.T) {
 	t.Parallel()
 
+	const secret = "secret connection string"
+	failure := errors.New(secret)
+	working := func() time.Time { return fixedNow }
+
 	tests := []struct {
-		name string
-		err  error
+		name   string
+		repo   failingRepository
+		clock  func() time.Time
+		method string
+		// suffix follows /tasks; {id} is replaced by the id of a stored task.
+		suffix        string
+		completeFirst bool
+		leaked        string
 	}{
-		{"unknown error", errors.New("secret connection string")},
-		{"duplicate id", domain.ErrDuplicateTask},
+		{name: "add fails", repo: failingRepository{addErr: failure},
+			method: http.MethodPost, leaked: secret},
+		{name: "duplicate id", repo: failingRepository{addErr: domain.ErrDuplicateTask},
+			method: http.MethodPost, leaked: domain.ErrDuplicateTask.Error()},
+		{name: "clock returns the zero time", clock: func() time.Time { return time.Time{} },
+			method: http.MethodPost, leaked: domain.ErrCreatedAtRequired.Error()},
+		{name: "list fails", repo: failingRepository{listErr: failure},
+			method: http.MethodGet, leaked: secret},
+		{name: "save fails on complete", repo: failingRepository{saveErr: failure},
+			method: http.MethodPost, suffix: "/{id}/complete", leaked: secret},
+		{name: "save fails on reopen", repo: failingRepository{saveErr: failure},
+			method: http.MethodPost, suffix: "/{id}/reopen", completeFirst: true, leaked: secret},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			repo := failingAddRepository{TaskRepository: in_memory.NewTaskRepository(), err: tt.err}
-			h, err := taskhttp.NewTaskHandler(repo, func() time.Time { return fixedNow })
+			stored := in_memory.NewTaskRepository()
+			id := seedTask(t, stored, tt.completeFirst)
+			clock := working
+			if tt.clock != nil {
+				clock = tt.clock
+			}
+			repo := tt.repo
+			repo.TaskRepository = stored
+			h, err := taskhttp.NewTaskHandler(&repo, clock)
 			if err != nil {
 				t.Fatalf("NewTaskHandler() error = %v", err)
 			}
+			target := "/tasks" + strings.Replace(tt.suffix, "{id}", id, 1)
 
-			rec := do(t, h.Routes(), http.MethodPost, "/tasks", ownerA, `{"title":"x"}`)
+			rec := do(t, h.Routes(), tt.method, target, ownerA, `{"title":"x"}`)
 
 			assertProblem(t, rec, problemResponse{
 				Type: "about:blank", Title: "Internal Server Error", Status: 500,
-				Detail: "an unexpected error occurred", Instance: "/tasks",
+				Detail: "an unexpected error occurred", Instance: target,
 			})
-			if strings.Contains(rec.Body.String(), tt.err.Error()) {
+			if strings.Contains(rec.Body.String(), tt.leaked) {
 				t.Errorf("body %q leaks the underlying error", rec.Body)
 			}
 		})
 	}
+}
+
+// seedTask stores a task for ownerA through the handler and returns its id.
+func seedTask(t *testing.T, repo domain.TaskRepository, completed bool) string {
+	t.Helper()
+
+	h, err := taskhttp.NewTaskHandler(repo, func() time.Time { return fixedNow })
+	if err != nil {
+		t.Fatalf("NewTaskHandler() error = %v", err)
+	}
+	routes := h.Routes()
+	id := createTask(t, routes, ownerA, "Seeded").ID
+	if completed {
+		do(t, routes, http.MethodPost, "/tasks/"+id+"/complete", ownerA, "")
+	}
+
+	return id
 }
 
 // Not parallel: it swaps the process-wide default logger.
@@ -782,6 +865,8 @@ func TestTaskHandler_Create_RejectedBody_ReturnsProblemAndStoresNothing(t *testi
 		{"lone low surrogate escape", text(`{"title":"a\udc00b"}`), badText},
 		{"reversed surrogate pair", text(`{"title":"\udc00\ud800"}`), badText},
 		{"high surrogate at the end", text(`{"title":"a\ud800"}`), badText},
+		{"connection cut mid-body",
+			func() io.Reader { return iotest.ErrReader(io.ErrUnexpectedEOF) }, badBody},
 		{"read times out", func() io.Reader { return timingOutBody{} }, timedOut},
 		{"read times out after the value",
 			func() io.Reader { return io.MultiReader(strings.NewReader(valid), timingOutBody{}) }, timedOut},
