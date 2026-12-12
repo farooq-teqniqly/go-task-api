@@ -3,12 +3,14 @@ package http_test
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"maps"
 	"mime"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -40,7 +42,7 @@ var loadContract = sync.OnceValues(func() (contract, error) {
 	return contract{doc: doc, router: router}, err
 })
 
-func mustLoadContract(t *testing.T) contract {
+func mustLoadContract(t testing.TB) contract {
 	t.Helper()
 
 	c, err := loadContract()
@@ -54,7 +56,7 @@ func mustLoadContract(t *testing.T) contract {
 // contractChecked returns next wrapped so that every response it writes is validated
 // against the OpenAPI document. A successful request is validated too, which holds the
 // documented request schema and parameters to what the handlers accept.
-func contractChecked(t *testing.T, next http.Handler) http.Handler {
+func contractChecked(t testing.TB, next http.Handler) http.Handler {
 	t.Helper()
 	c := mustLoadContract(t)
 
@@ -68,7 +70,9 @@ func contractChecked(t *testing.T, next http.Handler) http.Handler {
 		next.ServeHTTP(rec, r)
 
 		c.check(t, r, sent.Bytes(), rec)
-		maps.Copy(w.Header(), rec.Header())
+		// Result holds the headers as sent. Header also shows ones set too late to reach a
+		// client.
+		maps.Copy(w.Header(), rec.Result().Header)
 		w.WriteHeader(rec.Code)
 		if _, err := w.Write(rec.Body.Bytes()); err != nil && rec.Body.Len() > 0 {
 			t.Errorf("copying response body: %v", err)
@@ -76,7 +80,7 @@ func contractChecked(t *testing.T, next http.Handler) http.Handler {
 	})
 }
 
-func (c contract) check(t *testing.T, r *http.Request, sent []byte, rec *httptest.ResponseRecorder) {
+func (c contract) check(t testing.TB, r *http.Request, sent []byte, rec *httptest.ResponseRecorder) {
 	t.Helper()
 	name := r.Method + " " + r.URL.Path
 
@@ -101,7 +105,7 @@ func (c contract) check(t *testing.T, r *http.Request, sent []byte, rec *httptes
 	response := &openapi3filter.ResponseValidationInput{
 		RequestValidationInput: request,
 		Status:                 rec.Code,
-		Header:                 rec.Header(),
+		Header:                 rec.Result().Header,
 		Options:                &openapi3filter.Options{IncludeResponseStatus: true},
 	}
 	response.SetBodyBytes(rec.Body.Bytes())
@@ -119,7 +123,7 @@ func (c contract) check(t *testing.T, r *http.Request, sent []byte, rec *httptes
 // isMuxRejection reports whether rec is the mux's own 404 or 405, which are plain text and
 // outside the contract.
 func isMuxRejection(rec *httptest.ResponseRecorder) bool {
-	mediaType, _, err := mime.ParseMediaType(rec.Header().Get("Content-Type"))
+	mediaType, _, err := mime.ParseMediaType(rec.Result().Header.Get("Content-Type"))
 
 	return err == nil && mediaType == "text/plain" &&
 		(rec.Code == http.StatusNotFound || rec.Code == http.StatusMethodNotAllowed)
@@ -147,5 +151,72 @@ func TestOpenAPI_Operations_DocumentExactlyTheRoutesAndStatuses(t *testing.T) {
 
 	if !maps.EqualFunc(got, want, slices.Equal) {
 		t.Errorf("documented responses = %v, want %v", got, want)
+	}
+}
+
+// recordingTB keeps the failures the contract check reports instead of failing the test,
+// so that a test can assert the check rejects a response.
+type recordingTB struct {
+	testing.TB
+	failures []string
+}
+
+func (r *recordingTB) Errorf(format string, args ...any) {
+	r.failures = append(r.failures, fmt.Sprintf(format, args...))
+}
+
+func TestContractChecked_ResponseOutsideTheSpec_ReportsFailure(t *testing.T) {
+	t.Parallel()
+
+	const task = `{"id":"TASK-7K2QXM9PZT","title":"x","status":"open","owner_id":"USER-7K2QXM9PZT",` +
+		`"created_at":"2026-01-02T03:04:05Z","updated_at":"2026-01-02T03:04:05Z"}`
+
+	tests := []struct {
+		name    string
+		method  string
+		body    string
+		respond func(w http.ResponseWriter)
+		want    string
+	}{
+		{
+			name:   "location set after the status",
+			method: http.MethodPost,
+			body:   `{"title":"x"}`,
+			respond: func(w http.ResponseWriter) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusCreated)
+				w.Header().Set("Location", "/tasks/TASK-7K2QXM9PZT")
+				_, _ = io.WriteString(w, task) // a recorder write does not fail
+			},
+			want: `"Location" missing`,
+		},
+		{
+			name:   "content type set after the status",
+			method: http.MethodGet,
+			respond: func(w http.ResponseWriter) {
+				w.WriteHeader(http.StatusOK)
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, "[]") // a recorder write does not fail
+			},
+			want: "Content-Type",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			reported := &recordingTB{TB: t}
+			h := contractChecked(reported, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				// The check validates the request body from what the handler read.
+				_, _ = io.Copy(io.Discard, r.Body)
+				tt.respond(w)
+			}))
+
+			do(t, h, tt.method, "/tasks", ownerA, tt.body)
+
+			if len(reported.failures) != 1 || !strings.Contains(reported.failures[0], tt.want) {
+				t.Errorf("failures = %q, want one containing %q", reported.failures, tt.want)
+			}
+		})
 	}
 }
