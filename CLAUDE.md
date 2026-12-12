@@ -43,6 +43,10 @@ domain concepts. Keep it small: a type that belongs to one context lives in that
   real store later. Do not leak storage types through them.
 - Hooks live in `.githooks/` and are activated with `git config core.hooksPath .githooks`.
   Run that once per clone.
+- [`docs/openapi.yaml`](docs/openapi.yaml) is the hand-written description of the HTTP API.
+  A change to a route, DTO, or status changes it in the same commit; follow
+  [Adding an endpoint](docs/developer-onboarding.md#adding-an-endpoint). The contract test
+  reads it, so the pre-push hook also runs when only the spec changes.
 - Your shell tool does not load `~/.bashrc`, so the
   [Git Bash race-detector fix](docs/developer-onboarding.md#race-detector-fails-in-git-bash)
   does not apply to it. Run the race detector as
