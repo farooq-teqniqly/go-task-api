@@ -107,6 +107,10 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+    # One analysis per ref at a time, re-runs included: SonarQube Cloud can reject a scan that
+    # overlaps one started later. The superseded check below runs once the job has its turn.
+    concurrency:
+      group: sonar-${{ github.ref }}
 
     steps:
       # A re-run keeps its original revision and is outside the ref's concurrency group, so it
