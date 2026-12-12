@@ -31,12 +31,12 @@ it, none of the checks below run locally.
 ## Project layout
 
 ```
-docs/openapi.yaml                hand-written OpenAPI description of the HTTP API
 cmd/api/                         composition root; the only place concrete types are wired
 internal/<context>/
   domain/                        entities, value objects, repository interfaces
   infrastructure/http/           handlers and request/response DTOs
   infrastructure/in_memory/      repository implementations
+internal/openapi/                hand-written OpenAPI description of the HTTP API, and serving it
 internal/shared_kernel/          technical building blocks shared by all contexts
   domainid/                      PREFIX-BODY Crockford base32 ids, e.g. TASK-7K2QXM9PZT
 ```
@@ -59,7 +59,7 @@ go run ./cmd/api
 ```
 
 The server listens on `127.0.0.1`, on the port in the `PORT` environment variable (default
-`8080`), and shuts down gracefully on Ctrl+C. There is no authentication yet: every request
+`8080`), and shuts down gracefully on Ctrl+C. There is no authentication yet: every task request
 names its owner in an `X-Owner-ID` header (for example `USER-7K2QXM9PZT`). A missing or
 malformed header gets a 401 without a `WWW-Authenticate` challenge: RFC 9110 asks for one,
 but there is no authentication scheme to name until real authentication replaces the header.
@@ -77,7 +77,8 @@ digits (trailing zeros are dropped), so compare them as times, not as strings. S
 memory, so tasks are lost on restart. For how a request flows through the code, see the
 [request pipeline](request-pipeline.md).
 
-[`openapi.yaml`](openapi.yaml) describes the routes, their bodies, and their errors. It is
+[`openapi.yaml`](../internal/openapi/openapi.yaml) describes the routes, their bodies, and
+their errors, and the running API serves it at `GET /openapi.yaml`, without `X-Owner-ID`. It is
 written by hand, and the handler tests validate every request they accept and every response
 against it, so a change to a route, DTO, or status needs the matching spec edit. The mux's
 own 404 and 405 and the 503 for a cancelled request are not part of that check.
@@ -126,7 +127,7 @@ The `pre-push` hook runs `go build ./...` and `go test ./...` for you; it does n
 
 Work test first, so the contract check covers the new route from the start:
 
-1. Add the operation to [`openapi.yaml`](openapi.yaml): path, method, parameters, request
+1. Add the operation to [`openapi.yaml`](../internal/openapi/openapi.yaml): path, method, parameters, request
    body, and every status. Reuse the shared `components`.
 2. Add it to the `want` table in
    `TestOpenAPI_Operations_DocumentExactlyTheRoutesAndStatuses`
@@ -160,15 +161,15 @@ Hooks live in `.githooks/` and are version controlled.
 |------|------|------|
 | `commit-msg` | on every commit | Rejects subjects that are not Conventional Commits |
 | `pre-commit` | on every commit | Warns (never blocks) if the project's shape changes with no doc staged; if `.go` files are staged, `gofmt -w` on them (re-staged), then `go vet` on their packages |
-| `pre-push` | on push | `go build ./...` then `go test ./...` at the tip of each pushed ref, run in a clean temporary worktree (intermediate commits are not tested individually); skipped when the push has no `.go`, `go.mod`, `go.sum`, `go.work`, `testdata/`, or `docs/openapi.yaml` changes |
+| `pre-push` | on push | `go build ./...` then `go test ./...` at the tip of each pushed ref, run in a clean temporary worktree (intermediate commits are not tested individually); skipped when the push has no `.go`, `go.mod`, `go.sum`, `go.work`, `testdata/`, or `internal/openapi/openapi.yaml` changes |
 
 Notes:
 
 - `gofmt` rewrites and re-stages files that have no unstaged changes. A partially staged file is
   only checked: if it is unformatted the commit fails, so run `gofmt -w` and re-stage the hunks you want.
 - `go vet` reads the working tree, not the index.
-- Tests that read non-Go inputs other than `testdata/` and `docs/openapi.yaml` (e.g.
-  `//go:embed` assets) are not detected by the pre-push skip check.
+- Tests that read non-Go inputs other than `testdata/` and `internal/openapi/openapi.yaml`
+  (e.g. other `//go:embed` assets) are not detected by the pre-push skip check.
 - Do not bypass with `--no-verify` unless there is a specific reason.
 - If a hook reports `go not found`, put Go on your `PATH` for the shell git uses.
 

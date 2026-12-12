@@ -77,6 +77,21 @@ func TestNewHandler_WiredGraph_CreatesThenReadsTask(t *testing.T) {
 	}
 }
 
+func TestNewHandler_WiredGraph_ServesTheOpenAPIDocument(t *testing.T) {
+	t.Parallel()
+	h, err := newHandler(testNow)
+	if err != nil {
+		t.Fatalf("newHandler() error = %v", err)
+	}
+	rec := httptest.NewRecorder()
+
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/openapi.yaml", nil))
+
+	if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Body.String(), "openapi: ") {
+		t.Errorf("status = %d, body = %.40q; want 200 and the document", rec.Code, rec.Body)
+	}
+}
+
 func TestRun_ContextCancelled_ServesThenShutsDownGracefully(t *testing.T) {
 	t.Parallel()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
