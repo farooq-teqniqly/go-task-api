@@ -6,6 +6,12 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# Superseded pull request runs are canceled. Runs on main are not canceled once started, so an
+# older run cannot send its analysis after a newer one.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions: {}
 
 jobs:

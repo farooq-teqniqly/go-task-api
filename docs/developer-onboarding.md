@@ -230,7 +230,8 @@ Notes:
 ## Continuous integration
 
 [`ci.yaml`](../.github/workflows/ci.yaml) runs on pull requests, pushes to `main`, and
-manual dispatch.
+manual dispatch. A new push to a pull request cancels its older run; runs on `main` queue, and a
+newer pending run replaces an older pending one.
 
 | Job | Does |
 |-----|------|
