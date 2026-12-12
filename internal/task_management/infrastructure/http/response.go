@@ -1,8 +1,10 @@
 package http
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net"
 	nethttp "net/http"
@@ -23,25 +25,44 @@ func writeJSON(w nethttp.ResponseWriter, status int, body any) {
 // can make the server read.
 const maxBodyBytes = 4 << 10
 
+// decodeJSON decodes a body that holds exactly one JSON value into dst. It reads the whole
+// body first: a json.Decoder stops at the end of the first value, so on its own it would
+// accept whatever follows and never apply the size limit or read timeout to it.
 func decodeJSON(w nethttp.ResponseWriter, r *nethttp.Request, dst any) error {
-	dec := json.NewDecoder(nethttp.MaxBytesReader(w, r.Body, maxBodyBytes))
+	body, err := readBody(w, r)
+	if err != nil {
+		return err
+	}
+
+	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.DisallowUnknownFields()
-
 	if err := dec.Decode(dst); err != nil {
-		var tooLarge *nethttp.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			return errBodyTooLarge
-		}
-
-		var netErr net.Error
-		if errors.As(err, &netErr) && netErr.Timeout() {
-			return errBodyTimeout
-		}
-
+		return errBadBody
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return errBadBody
 	}
 
 	return nil
+}
+
+func readBody(w nethttp.ResponseWriter, r *nethttp.Request) ([]byte, error) {
+	body, err := io.ReadAll(nethttp.MaxBytesReader(w, r.Body, maxBodyBytes))
+	if err == nil {
+		return body, nil
+	}
+
+	var tooLarge *nethttp.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		return nil, errBodyTooLarge
+	}
+
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return nil, errBodyTimeout
+	}
+
+	return nil, errBadBody
 }
 
 func withSafeHeaders(next nethttp.Handler) nethttp.Handler {

@@ -624,30 +624,49 @@ func (timingOutBody) Read([]byte) (int, error) { return 0, os.ErrDeadlineExceede
 
 var _ io.Reader = timingOutBody{}
 
-func TestTaskHandler_Create_BodyReadTimesOut_ReturnsRequestTimeoutProblem(t *testing.T) {
+func TestTaskHandler_Create_RejectedBody_ReturnsProblemAndStoresNothing(t *testing.T) {
 	t.Parallel()
-	h := newTestHandler(t)
-	req := httptest.NewRequest(http.MethodPost, "/tasks", timingOutBody{})
-	req.Header.Set("X-Owner-ID", ownerA)
-	rec := httptest.NewRecorder()
 
-	h.ServeHTTP(rec, req)
+	const valid = `{"title":"a"}`
+	badBody := problemResponse{Type: "about:blank", Title: "Bad Request", Status: 400,
+		Detail: "request body must be a JSON object with a title", Instance: "/tasks"}
+	tooLarge := problemResponse{Type: "about:blank", Title: "Request Entity Too Large", Status: 413,
+		Detail: "request body is too large", Instance: "/tasks"}
+	timedOut := problemResponse{Type: "about:blank", Title: "Request Timeout", Status: 408,
+		Detail: "timed out reading the request body", Instance: "/tasks"}
+	text := func(s string) func() io.Reader {
+		return func() io.Reader { return strings.NewReader(s) }
+	}
 
-	assertProblem(t, rec, problemResponse{
-		Type: "about:blank", Title: "Request Timeout", Status: 408,
-		Detail: "timed out reading the request body", Instance: "/tasks",
-	})
-}
+	tests := []struct {
+		name string
+		body func() io.Reader
+		want problemResponse
+	}{
+		{"second value", text(valid + `{"title":"b"}`), badBody},
+		{"trailing garbage", text(valid + "garbage"), badBody},
+		{"stray closing brace", text(valid + "}"), badBody},
+		{"value over the limit", text(`{"title":"` + strings.Repeat("a", 5000) + `"}`), tooLarge},
+		{"padding over the limit after the value", text(valid + strings.Repeat(" ", 5000)), tooLarge},
+		{"read times out", func() io.Reader { return timingOutBody{} }, timedOut},
+		{"read times out after the value",
+			func() io.Reader { return io.MultiReader(strings.NewReader(valid), timingOutBody{}) }, timedOut},
+	}
 
-func TestTaskHandler_Create_BodyOverLimit_ReturnsPayloadTooLargeProblem(t *testing.T) {
-	t.Parallel()
-	h := newTestHandler(t)
-	body := `{"title":"` + strings.Repeat("a", 5000) + `"}`
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h := newTestHandler(t)
+			req := httptest.NewRequest(http.MethodPost, "/tasks", tt.body())
+			req.Header.Set("X-Owner-ID", ownerA)
+			rec := httptest.NewRecorder()
 
-	rec := do(t, h, http.MethodPost, "/tasks", ownerA, body)
+			h.ServeHTTP(rec, req)
 
-	assertProblem(t, rec, problemResponse{
-		Type: "about:blank", Title: "Request Entity Too Large", Status: 413,
-		Detail: "request body is too large", Instance: "/tasks",
-	})
+			assertProblem(t, rec, tt.want)
+			if list := do(t, h, http.MethodGet, "/tasks", ownerA, ""); strings.TrimSpace(list.Body.String()) != "[]" {
+				t.Errorf("tasks after rejected create = %s, want []", list.Body)
+			}
+		})
+	}
 }
