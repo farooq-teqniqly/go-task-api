@@ -142,10 +142,11 @@ The check cannot see everything:
   registered routes, so no test compares them with the spec.
 - A documented status that no test produces is never compared with a real response.
 - A response only has to fit the spec, so a looser spec still passes. The contract tests
-  require every body, or each item of a list, to use the `Task` or `Problem` schema, and
-  require every property of those two, the `Location` header, and id patterns that match the
-  domain's parsing. Other constraints, such as lengths, enums, formats, and required request
-  parts, are not pinned.
+  require every body, or each item of a list, to use the `Task` or `Problem` schema. They
+  require those two to be closed, non-null objects with every property required, the
+  `Location` header to be required, and the id parameter patterns to match the domain's
+  parsing. Other constraints, such as lengths, enums, formats, response id patterns, and
+  required request parts, are not pinned.
 
 The helper and the `want` table live in the `task_management` test package, and the table
 covers the whole spec file. Before adding another context's endpoints, move the helper to a

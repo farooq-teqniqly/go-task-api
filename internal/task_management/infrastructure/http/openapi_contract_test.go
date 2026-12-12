@@ -241,8 +241,8 @@ func TestContractChecked_ResponseOutsideTheSpec_ReportsFailure(t *testing.T) {
 
 // A response only has to fit what the document says, so a document that says less always
 // passes. This pins what the responses cannot: each body, or each item of a list body, is
-// one of the response components, no field of those is optional, and a created task comes
-// with its Location.
+// one of the response components, those are closed, non-null objects with no optional
+// field, and a created task comes with its Location.
 func TestOpenAPI_Responses_AreFullyDescribed(t *testing.T) {
 	t.Parallel()
 	doc := mustLoadContract(t).doc
@@ -267,6 +267,12 @@ func TestOpenAPI_Responses_AreFullyDescribed(t *testing.T) {
 			t.Fatalf("schema %s is not defined", name)
 		}
 		schema := component.Value
+		if !schema.Type.Is("object") || schema.Nullable {
+			t.Errorf("%s is not a non-nullable object", name)
+		}
+		if extra := schema.AdditionalProperties.Has; extra == nil || *extra {
+			t.Errorf("%s allows additional properties", name)
+		}
 		properties := slices.Sorted(maps.Keys(schema.Properties))
 		if required := slices.Sorted(slices.Values(schema.Required)); !slices.Equal(required, properties) {
 			t.Errorf("%s required = %v, want every property %v", name, required, properties)
@@ -287,11 +293,12 @@ func TestOpenAPI_Responses_AreFullyDescribed(t *testing.T) {
 	}
 }
 
-// usesComponent reports whether schema, or its item schema for a list, is a reference to
-// one of the named components. An inline schema could say less than the component and the
-// responses would still fit it.
+// usesComponent reports whether schema, or its item schema for a non-nullable array, is a
+// reference to one of the named components. An inline schema could say less than the
+// component and the responses would still fit it.
 func usesComponent(schema *openapi3.SchemaRef, names []string) bool {
-	if schema != nil && schema.Ref == "" && schema.Value.Items != nil {
+	if schema != nil && schema.Ref == "" && schema.Value.Type.Is("array") &&
+		!schema.Value.Nullable && schema.Value.Items != nil {
 		schema = schema.Value.Items
 	}
 	if schema == nil {
