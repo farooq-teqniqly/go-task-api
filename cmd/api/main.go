@@ -78,8 +78,8 @@ func listenAddr(getenv func(string) string) string {
 
 // newHandler is the composition root, like service registration in Program.cs. It creates
 // the in-memory repository, passes it and the clock to the task handler, and returns the
-// handler's routes plus the OpenAPI document. It does the wiring and nothing else, so a test can build the same
-// object graph that production uses.
+// handler's routes plus the OpenAPI document. It does the wiring and nothing else, so a test
+// can build the same object graph that production uses.
 func newHandler(now func() time.Time) (http.Handler, error) {
 	tasks, err := taskhttp.NewTaskHandler(in_memory.NewTaskRepository(), now)
 	if err != nil {

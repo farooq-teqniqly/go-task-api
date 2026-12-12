@@ -68,8 +68,9 @@ be asked for with the `BIND_HOST` environment variable (for example `0.0.0.0`); 
 on a network you trust. While the listener is on a loopback address, a request whose `Host`
 header is not `localhost` or a loopback IP gets a plain-text 421, so a web page cannot reach
 the API by pointing its own domain name at your machine (DNS rebinding). A wider binding
-accepts any `Host`. Routes are registered in
-[`task_handler.go`](../internal/task_management/infrastructure/http/task_handler.go). Errors
+accepts any `Host`. Task routes are registered in
+[`task_handler.go`](../internal/task_management/infrastructure/http/task_handler.go), and
+[`openapi.Mount`](../internal/openapi/openapi.go) serves the OpenAPI document. Errors
 from the task handlers are RFC 9457 `application/problem+json` responses; an unknown path or
 unsupported method gets the router's plain-text 404 or 405. Every response is sent with
 `Cache-Control: no-store`. Timestamps are RFC 3339 in UTC with up to nine fractional-second
@@ -79,9 +80,10 @@ memory, so tasks are lost on restart. For how a request flows through the code, 
 
 [`openapi.yaml`](../internal/openapi/openapi.yaml) describes the routes, their bodies, and
 their errors, and the running API serves it at `GET /openapi.yaml`, without `X-Owner-ID`. It is
-written by hand, and the handler tests validate every request they accept and every response
-against it, so a change to a route, DTO, or status needs the matching spec edit. The mux's
-own 404 and 405 and the 503 for a cancelled request are not part of that check.
+written by hand, and the handler tests validate every task request they accept and every
+response against it, so a change to a route, DTO, or status needs the matching spec edit. The
+tests in `internal/openapi` check the document's own route. The mux's own 404 and 405 and the
+503 for a cancelled request are not part of either check.
 
 ```sh
 curl -i -X POST localhost:8080/tasks -H "X-Owner-ID: USER-7K2QXM9PZT" \
@@ -143,11 +145,12 @@ The check cannot see everything:
   registered routes, so no test compares them with the spec.
 - A documented status that no test produces is never compared with a real response.
 - A response only has to fit the spec, so a looser spec still passes. The contract tests
-  require every body, or each item of a list, to use the `Task` or `Problem` schema. They
-  require those two to be closed, non-null objects with every property required, the
-  `Location` header to be required, and the id parameter patterns to agree with the domain's
-  parsing on sample ids. Other constraints, such as lengths, enums, formats, response id
-  patterns, and required request parts, are not pinned.
+  require every body, or each item of a list, to use the `Task` or `Problem` schema, except on
+  `/openapi.yaml`, whose body is the document itself and is checked by `internal/openapi`.
+  They require those two schemas to be closed, non-null objects with every property required,
+  the `Location` header to be required, and the id parameter patterns to agree with the
+  domain's parsing on sample ids. Other constraints, such as lengths, enums, formats, response
+  id patterns, and required request parts, are not pinned.
 
 The helper and the `want` table live in the `task_management` test package, and the table
 covers the whole spec file. Before adding another context's endpoints, move the helper to a

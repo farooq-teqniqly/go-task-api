@@ -8,8 +8,8 @@
 #
 # Exception: when every commit being pushed touches no Go-relevant file (.go, go.mod,
 # go.sum, go.work, testdata/, or internal/openapi/openapi.yaml, which is embedded and tested),
-# the diff cannot break a test, so the suite is skipped and the reason is printed. Other non-Go inputs
-# read by tests (e.g. //go:embed assets) are not detected.
+# the diff cannot break a test, so the suite is skipped and the reason is printed. Other non-Go
+# inputs read by tests (e.g. other //go:embed assets) are not detected.
 set -e
 
 zero_sha=0000000000000000000000000000000000000000

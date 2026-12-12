@@ -18,8 +18,8 @@ var document []byte
 // every other request to next. The document needs no owner. GET and HEAD get 200; any
 // other method gets 405.
 //
-// It wraps next instead of registering a route in an outer ServeMux, which would take over
-// next's redirects and 404s and drop the headers next sets on them.
+// It wraps next instead of registering a route in an outer ServeMux, which would redirect
+// non-canonical paths itself, without the headers next sets on its own redirects.
 func Mount(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != path {

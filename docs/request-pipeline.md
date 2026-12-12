@@ -101,7 +101,8 @@ Things to notice:
   in `problemRules`. A request the client cancelled is logged at Info, not treated as a
   fault. Anything else is logged and returned as a generic 500.
 - **The mux's own 404 and 405 skip the problem format.** They are plain text, because the
-  mux answers them without calling a handler. Only `guardHost` and `withSafeHeaders` have run by then.
+  mux answers them without calling a handler. Only `guardHost`, `openapi.Mount`, and
+  `withSafeHeaders` have run by then.
 
 ## Where this differs from ASP.NET
 
