@@ -231,6 +231,9 @@ func TestRun_LoopbackListenerForeignHost_Rejects(t *testing.T) {
 	if resp.StatusCode != http.StatusMisdirectedRequest {
 		t.Errorf("status = %d, want 421", resp.StatusCode)
 	}
+	if cc := resp.Header.Get("Cache-Control"); cc != "no-store" {
+		t.Errorf("Cache-Control = %q, want no-store", cc)
+	}
 }
 
 // waitUntilRefused returns once addr no longer accepts connections.

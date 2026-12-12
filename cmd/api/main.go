@@ -113,6 +113,8 @@ func guardHost(addr net.Addr, next http.Handler) http.Handler {
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !isLoopbackHost(r.Host) {
+			// The handler's own headers are never reached on this path.
+			w.Header().Set("Cache-Control", "no-store")
 			http.Error(w, "this server only answers to localhost or a loopback address", http.StatusMisdirectedRequest)
 			return
 		}
