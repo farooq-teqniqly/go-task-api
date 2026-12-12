@@ -289,6 +289,10 @@ Wrap the body at 72 characters and explain why, not what.
   counts as passing, so docs-only and fork PRs are not blocked. A failed quality gate fails
   `analyze`. Do not require `SonarCloud Code Analysis`, which docs-only and fork PRs never
   report. Renaming one of these jobs means updating the ruleset too, or PRs wait forever.
+  A workflow skipped by a
+  [commit message](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/skip-workflow-runs)
+  such as `[skip ci]` leaves the checks pending and blocks the merge. A first-time
+  contributor's fork PR also waits until a maintainer approves its run.
 - Squash merge only: `gh pr merge <n> --squash --subject "<conventional title> (#<n>)"`.
 
 ## Conventions
