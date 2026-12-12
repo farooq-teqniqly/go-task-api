@@ -624,6 +624,37 @@ func (timingOutBody) Read([]byte) (int, error) { return 0, os.ErrDeadlineExceede
 
 var _ io.Reader = timingOutBody{}
 
+func TestTaskHandler_Create_UnusualButValidText_KeepsTitle(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		body string
+		want string
+	}{
+		{"surrogate pair escape", `{"title":"\ud83d\ude00"}`, "\U0001F600"},
+		{"literal replacement character", "{\"title\":\"a\uFFFDb\"}", "a\uFFFDb"},
+		{"escaped backslash before u", `{"title":"a\\ud800"}`, `a\ud800`},
+		{"ordinary escape", `{"title":"caf\u00e9"}`, "caf\u00e9"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h := newTestHandler(t)
+
+			rec := do(t, h, http.MethodPost, "/tasks", ownerA, tt.body)
+
+			if rec.Code != http.StatusCreated {
+				t.Fatalf("status = %d, want 201; body = %s", rec.Code, rec.Body)
+			}
+			if got := decodeTask(t, rec).Title; got != tt.want {
+				t.Errorf("title = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestTaskHandler_Create_RejectedBody_ReturnsProblemAndStoresNothing(t *testing.T) {
 	t.Parallel()
 
@@ -634,6 +665,8 @@ func TestTaskHandler_Create_RejectedBody_ReturnsProblemAndStoresNothing(t *testi
 		Detail: "request body is too large", Instance: "/tasks"}
 	timedOut := problemResponse{Type: "about:blank", Title: "Request Timeout", Status: 408,
 		Detail: "timed out reading the request body", Instance: "/tasks"}
+	badText := problemResponse{Type: "about:blank", Title: "Bad Request", Status: 400,
+		Detail: "request body must be valid UTF-8 text", Instance: "/tasks"}
 	text := func(s string) func() io.Reader {
 		return func() io.Reader { return strings.NewReader(s) }
 	}
@@ -648,6 +681,11 @@ func TestTaskHandler_Create_RejectedBody_ReturnsProblemAndStoresNothing(t *testi
 		{"stray closing brace", text(valid + "}"), badBody},
 		{"value over the limit", text(`{"title":"` + strings.Repeat("a", 5000) + `"}`), tooLarge},
 		{"padding over the limit after the value", text(valid + strings.Repeat(" ", 5000)), tooLarge},
+		{"invalid utf-8 byte", text("{\"title\":\"a\xffb\"}"), badText},
+		{"lone high surrogate escape", text(`{"title":"a\ud800b"}`), badText},
+		{"lone low surrogate escape", text(`{"title":"a\udc00b"}`), badText},
+		{"reversed surrogate pair", text(`{"title":"\udc00\ud800"}`), badText},
+		{"high surrogate at the end", text(`{"title":"a\ud800"}`), badText},
 		{"read times out", func() io.Reader { return timingOutBody{} }, timedOut},
 		{"read times out after the value",
 			func() io.Reader { return io.MultiReader(strings.NewReader(valid), timingOutBody{}) }, timedOut},

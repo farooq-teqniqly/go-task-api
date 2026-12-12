@@ -18,6 +18,8 @@ const (
 var (
 	// errBadBody marks a request body that is not the JSON the endpoint expects.
 	errBadBody = errors.New("request body must be a JSON object with a title")
+	// errInvalidText marks a request body with text that decoding would rewrite.
+	errInvalidText = errors.New("request body must be valid UTF-8 text")
 	// errBodyTooLarge marks a request body over maxBodyBytes.
 	errBodyTooLarge = errors.New("request body is too large")
 	// errBodyTimeout marks a request body the client did not finish sending in time.
@@ -49,6 +51,7 @@ var problemRules = []problemRule{
 	{domain.ErrTaskNotFound, nethttp.StatusNotFound, domain.ErrTaskNotFound.Error()},
 	{domain.ErrInvalidTaskID, nethttp.StatusBadRequest, domain.ErrInvalidTaskID.Error()},
 	{errBadBody, nethttp.StatusBadRequest, errBadBody.Error()},
+	{errInvalidText, nethttp.StatusBadRequest, errInvalidText.Error()},
 	{errBodyTooLarge, nethttp.StatusRequestEntityTooLarge, errBodyTooLarge.Error()},
 	{errBodyTimeout, nethttp.StatusRequestTimeout, errBodyTimeout.Error()},
 	{domain.ErrTitleRequired, nethttp.StatusBadRequest, domain.ErrTitleRequired.Error()},

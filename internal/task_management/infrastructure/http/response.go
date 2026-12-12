@@ -33,6 +33,9 @@ func decodeJSON(w nethttp.ResponseWriter, r *nethttp.Request, dst any) error {
 	if err != nil {
 		return err
 	}
+	if !validText(body) {
+		return errInvalidText
+	}
 
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.DisallowUnknownFields()
