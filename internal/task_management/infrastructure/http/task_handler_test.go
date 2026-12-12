@@ -748,25 +748,39 @@ func seedTask(t *testing.T, repo domain.TaskRepository, completed bool) string {
 
 // Not parallel: it swaps the process-wide default logger.
 func TestTaskHandler_CancelledRequest_ReturnsServiceUnavailableWithoutErrorLog(t *testing.T) {
-	var logs bytes.Buffer
-	previous := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
-	t.Cleanup(func() { slog.SetDefault(previous) })
-	h := newTestHandler(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/tasks", nil)
-	req.Header.Set("X-Owner-ID", ownerA)
-	rec := httptest.NewRecorder()
+	tests := []struct {
+		name   string
+		method string
+		body   io.Reader
+	}{
+		{"before the repository call", http.MethodGet, nil},
+		// The server cancels the request context when a read from the connection fails.
+		{"connection lost during the upload", http.MethodPost, iotest.ErrReader(io.ErrUnexpectedEOF)},
+	}
 
-	h.ServeHTTP(rec, req)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			previous := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+			t.Cleanup(func() { slog.SetDefault(previous) })
+			h := newTestHandler(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			req := httptest.NewRequestWithContext(ctx, tt.method, "/tasks", tt.body)
+			req.Header.Set("X-Owner-ID", ownerA)
+			rec := httptest.NewRecorder()
 
-	assertProblem(t, rec, problemResponse{
-		Type: "about:blank", Title: "Service Unavailable", Status: 503,
-		Detail: "the request was cancelled", Instance: "/tasks",
-	})
-	if got := logs.String(); !strings.Contains(got, "level=INFO") || strings.Contains(got, "level=ERROR") {
-		t.Errorf("logs = %q, want an INFO entry and no ERROR entry", got)
+			h.ServeHTTP(rec, req)
+
+			assertProblem(t, rec, problemResponse{
+				Type: "about:blank", Title: "Service Unavailable", Status: 503,
+				Detail: "the request was cancelled", Instance: "/tasks",
+			})
+			if got := logs.String(); !strings.Contains(got, "level=INFO") || strings.Contains(got, "level=ERROR") {
+				t.Errorf("logs = %q, want an INFO entry and no ERROR entry", got)
+			}
+		})
 	}
 }
 

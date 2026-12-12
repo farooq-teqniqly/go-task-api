@@ -2,8 +2,10 @@ package http
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -63,6 +65,13 @@ func readBody(w nethttp.ResponseWriter, r *nethttp.Request) ([]byte, error) {
 	var netErr net.Error
 	if errors.As(err, &netErr) && netErr.Timeout() {
 		return nil, errBodyTimeout
+	}
+
+	// The server cancels the request context when a read from the connection fails, so this
+	// is a client that went away rather than a malformed body. A read timeout cancels it
+	// too, which is why that case is matched first.
+	if ctxErr := r.Context().Err(); errors.Is(ctxErr, context.Canceled) {
+		return nil, fmt.Errorf("reading request body: %w", ctxErr)
 	}
 
 	return nil, errBadBody
