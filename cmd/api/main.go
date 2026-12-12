@@ -19,6 +19,7 @@ import (
 )
 
 const (
+	defaultHost       = "127.0.0.1"
 	defaultPort       = "8080"
 	readHeaderTimeout = 2 * time.Second
 	readTimeout       = 5 * time.Second
@@ -38,26 +39,39 @@ func main() {
 }
 
 // serve does the process-level setup that depends on the environment, then hands over to
-// run: it arranges for Ctrl+C or SIGTERM to cancel a context, reads the port from the PORT
-// environment variable (default 8080) and opens the listener. It returns when run does.
+// run: it arranges for Ctrl+C or SIGTERM to cancel a context and opens the listener on the
+// address from listenAddr. It returns when run does.
 // This part is not unit-tested because it touches the real environment; run is the tested
 // seam.
 func serve() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	port := os.Getenv("PORT")
-	if port == "" {
-		port = defaultPort
-	}
-
-	ln, err := net.Listen("tcp", ":"+port)
+	addr := listenAddr(os.Getenv)
+	ln, err := net.Listen("tcp", addr)
 	if err != nil {
-		return fmt.Errorf("listening on port %s: %w", port, err)
+		return fmt.Errorf("listening on %s: %w", addr, err)
 	}
 	slog.Info("listening", "addr", ln.Addr().String())
 
 	return run(ctx, ln, time.Now)
+}
+
+// listenAddr builds the listen address from the BIND_HOST (default 127.0.0.1) and PORT
+// (default 8080) environment variables. The default is loopback because there is no
+// authentication: anyone who can reach the port can act as any owner, so wider binding has
+// to be asked for.
+func listenAddr(getenv func(string) string) string {
+	host := getenv("BIND_HOST")
+	if host == "" {
+		host = defaultHost
+	}
+	port := getenv("PORT")
+	if port == "" {
+		port = defaultPort
+	}
+
+	return net.JoinHostPort(host, port)
 }
 
 // newHandler is the composition root, like service registration in Program.cs. It creates

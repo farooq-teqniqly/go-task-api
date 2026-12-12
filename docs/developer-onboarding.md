@@ -57,9 +57,12 @@ tested too. The `user_management` files are still placeholders and are not wired
 go run ./cmd/api
 ```
 
-The server listens on the port in the `PORT` environment variable, default `8080`, and
-shuts down gracefully on Ctrl+C. There is no authentication yet: every request names its
-owner in an `X-Owner-ID` header (for example `USER-7K2QXM9PZT`). Routes are registered in
+The server listens on `127.0.0.1`, on the port in the `PORT` environment variable (default
+`8080`), and shuts down gracefully on Ctrl+C. There is no authentication yet: every request
+names its owner in an `X-Owner-ID` header (for example `USER-7K2QXM9PZT`). Because anyone
+who can reach the port can act as any owner, listening beyond loopback has to be asked for
+with the `BIND_HOST` environment variable (for example `0.0.0.0`); do that only on a network
+you trust. Routes are registered in
 [`task_handler.go`](../internal/task_management/infrastructure/http/task_handler.go).
 Errors are RFC 9457 `application/problem+json` responses, and every response is sent with
 `Cache-Control: no-store`. Storage is in memory, so tasks are lost on restart.

@@ -105,3 +105,30 @@ func TestRun_ContextCancelled_ServesThenShutsDownGracefully(t *testing.T) {
 		t.Error("server still accepts connections after shutdown")
 	}
 }
+
+func TestListenAddr_Environment_ReturnsHostAndPort(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		env  map[string]string
+		want string
+	}{
+		{"defaults to loopback", nil, "127.0.0.1:8080"},
+		{"port override stays on loopback", map[string]string{"PORT": "9000"}, "127.0.0.1:9000"},
+		{"explicit wider binding", map[string]string{"BIND_HOST": "0.0.0.0"}, "0.0.0.0:8080"},
+		{"ipv6 host is bracketed", map[string]string{"BIND_HOST": "::1"}, "[::1]:8080"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := listenAddr(func(key string) string { return tt.env[key] })
+
+			if got != tt.want {
+				t.Errorf("listenAddr() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

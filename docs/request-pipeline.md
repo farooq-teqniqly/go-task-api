@@ -10,12 +10,13 @@ until you see the whole path.
 
 ## Startup and shutdown
 
-`main.go` is split into four small functions so the parts that can be tested are tested:
+`main.go` is split into small functions so the parts that can be tested are tested:
 
 | Function | Job | Tested by |
 |---|---|---|
-| `main` | Calls `serve`, logs and exits non-zero on error | `curl` run |
-| `serve` | Reads `PORT`, opens the listener, arranges for Ctrl+C to cancel a context | `curl` run |
+| `main` | Calls `serve`, logs and exits non-zero on error | Not unit-tested; checked by hand |
+| `serve` | Opens the listener and arranges for Ctrl+C to cancel a context | Not unit-tested; checked by hand |
+| `listenAddr` | Builds the listen address from `BIND_HOST` and `PORT` | `TestListenAddr_...` |
 | `run` | Builds the handler, serves until the context is cancelled, then shuts down | `TestRun_...` |
 | `newHandler` | Wires the repository, handler and routes (the composition root) | `TestNewHandler_...` |
 
@@ -30,7 +31,7 @@ sequenceDiagram
 
     main->>serve: serve()
     serve->>serve: signal.NotifyContext (Ctrl+C or SIGTERM cancels ctx)
-    serve->>serve: read PORT, net.Listen
+    serve->>serve: listenAddr (BIND_HOST, PORT), net.Listen
     serve->>run: run(ctx, listener, time.Now)
     run->>newHandler: newHandler(now)
     Note over newHandler: NewTaskRepository (in memory)<br/>NewTaskHandler(repo, now)<br/>Routes(): ServeMux wrapped by withSafeHeaders
