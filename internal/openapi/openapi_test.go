@@ -72,7 +72,10 @@ func TestMount_Get_ServesTheDocumentAsItDescribesItself(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the document does not describe its own route: %v", err)
 	}
-	// The GET carries no headers, so this fails if the document asks for any, or for a body.
+	// ValidateRequest accepts an omitted optional parameter or body, so assert none is declared.
+	if len(route.PathItem.Parameters) != 0 || len(route.Operation.Parameters) != 0 || route.Operation.RequestBody != nil {
+		t.Error("the document declares a parameter or body the handler ignores")
+	}
 	request := &openapi3filter.RequestValidationInput{Request: req, PathParams: params, Route: route}
 	if err := openapi3filter.ValidateRequest(context.Background(), request); err != nil {
 		t.Errorf("a plain GET does not match the document: %v", err)
