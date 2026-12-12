@@ -231,7 +231,9 @@ Notes:
 
 [`ci.yaml`](../.github/workflows/ci.yaml) runs on pull requests, pushes to `main`, and
 manual dispatch. A new push to a pull request cancels its older run; runs on `main` queue, and a
-newer pending run replaces an older pending one.
+newer pending run replaces an older pending one. A re-run is outside that grouping, so it cancels
+and replaces nothing. Its `analyze` job fails if the branch or pull request has moved on since the
+run started; re-run the latest run instead.
 
 | Job | Does |
 |-----|------|

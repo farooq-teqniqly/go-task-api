@@ -7,9 +7,10 @@ on:
   workflow_dispatch:
 
 # Superseded pull request runs are canceled. Runs on main are not canceled once started, so an
-# older run cannot send its analysis after a newer one.
+# older run cannot send its analysis after a newer one. A re-run gets a group of its own, so
+# re-running an old run cannot cancel or displace the checks of the current revision.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}${{ github.run_attempt > 1 && format('-rerun-{0}', github.run_id) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions: {}
@@ -108,6 +109,21 @@ jobs:
       contents: read
 
     steps:
+      # A re-run keeps its original revision and is outside the ref's concurrency group, so it
+      # must not publish once the branch or pull request has moved on.
+      - name: Refuse to analyze a superseded re-run
+        if: github.run_attempt > 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ANALYZED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          HEAD_REF: ${{ github.event_name == 'pull_request' && format('pull/{0}/head', github.event.pull_request.number) || 'heads/main' }}
+        run: |
+          current=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/${HEAD_REF}" --jq .object.sha)
+          if [ "$current" != "$ANALYZED_SHA" ]; then
+            echo "Not analyzing ${ANALYZED_SHA}: ${HEAD_REF} is now at ${current}. Re-run the latest run instead." >&2
+            exit 1
+          fi
+
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
