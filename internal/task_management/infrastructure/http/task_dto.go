@@ -25,8 +25,8 @@ func toTaskResponse(t *domain.Task) taskResponse {
 		Title:     t.Title().String(),
 		Status:    t.Status().String(),
 		OwnerID:   t.OwnerID().String(),
-		CreatedAt: t.CreatedAt().UTC().Format(time.RFC3339),
-		UpdatedAt: t.UpdatedAt().UTC().Format(time.RFC3339),
+		CreatedAt: t.CreatedAt().UTC().Format(time.RFC3339Nano),
+		UpdatedAt: t.UpdatedAt().UTC().Format(time.RFC3339Nano),
 	}
 }
 

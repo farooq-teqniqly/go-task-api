@@ -82,8 +82,10 @@ func decodeTask(t *testing.T, rec *httptest.ResponseRecorder) taskResponse {
 
 func TestTaskHandler_Create_ValidRequest_ReturnsCreatedTask(t *testing.T) {
 	t.Parallel()
-	// A clock outside UTC shows that the response converts timestamps.
-	h := newTestHandlerWithClock(t, func() time.Time { return fixedNow.In(time.FixedZone("UTC-5", -5*60*60)) })
+	// A clock outside UTC with a fraction of a second shows that the response converts
+	// timestamps to UTC without cutting them to whole seconds.
+	now := fixedNow.Add(123456789 * time.Nanosecond).In(time.FixedZone("UTC-5", -5*60*60))
+	h := newTestHandlerWithClock(t, func() time.Time { return now })
 
 	rec := do(t, h, http.MethodPost, "/tasks", ownerA, `{"title":"  Write the handler  "}`)
 
@@ -105,8 +107,8 @@ func TestTaskHandler_Create_ValidRequest_ReturnsCreatedTask(t *testing.T) {
 		Title:     "Write the handler",
 		Status:    "open",
 		OwnerID:   ownerA,
-		CreatedAt: "2026-01-02T03:04:05Z",
-		UpdatedAt: "2026-01-02T03:04:05Z",
+		CreatedAt: "2026-01-02T03:04:05.123456789Z",
+		UpdatedAt: "2026-01-02T03:04:05.123456789Z",
 	}
 	if got != want {
 		t.Errorf("body = %+v, want %+v", got, want)

@@ -69,7 +69,8 @@ pointing its own domain name at your machine (DNS rebinding). A wider binding ac
 [`task_handler.go`](../internal/task_management/infrastructure/http/task_handler.go).
 Errors from the task handlers are RFC 9457 `application/problem+json` responses; an unknown
 path or unsupported method gets the router's plain-text 404 or 405. Every response is sent with
-`Cache-Control: no-store`. Storage is in memory, so tasks are lost on restart.
+`Cache-Control: no-store`. Timestamps are RFC 3339 in UTC with up to nine fractional-second
+digits (trailing zeros are dropped), so compare them as times, not as strings. Storage is in memory, so tasks are lost on restart.
 For how a request flows through the code, see the [request pipeline](request-pipeline.md).
 
 ```sh
