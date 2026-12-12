@@ -56,7 +56,8 @@ func (h *TaskHandler) Routes() nethttp.Handler {
 }
 
 // create serves POST /tasks. It returns 201 with the new task and a Location header, 400 if
-// the body or title is invalid, and 401 if the owner header is missing or malformed.
+// the body or title is invalid, 401 if the owner header is missing or malformed, 408 if the
+// body is not sent in time, 413 if it is too large, and 500 on an unexpected failure.
 func (h *TaskHandler) create(w nethttp.ResponseWriter, r *nethttp.Request) {
 	owner, err := ownerFrom(r)
 	if err != nil {
@@ -92,7 +93,8 @@ func (h *TaskHandler) create(w nethttp.ResponseWriter, r *nethttp.Request) {
 }
 
 // get serves GET /tasks/{id}. It returns 200 with the task, 400 if the id is malformed, 401
-// if the owner header is missing or malformed, and 404 if the owner has no such task.
+// if the owner header is missing or malformed, 404 if the owner has no such task, and 500 on
+// an unexpected failure.
 func (h *TaskHandler) get(w nethttp.ResponseWriter, r *nethttp.Request) {
 	owner, id, err := ownerAndTaskID(r)
 	if err != nil {
@@ -110,7 +112,8 @@ func (h *TaskHandler) get(w nethttp.ResponseWriter, r *nethttp.Request) {
 }
 
 // list serves GET /tasks. It returns 200 with the owner's tasks in creation order, or an
-// empty array if there are none, and 401 if the owner header is missing or malformed.
+// empty array if there are none, 401 if the owner header is missing or malformed, and 500 on
+// an unexpected failure.
 func (h *TaskHandler) list(w nethttp.ResponseWriter, r *nethttp.Request) {
 	owner, err := ownerFrom(r)
 	if err != nil {
@@ -149,8 +152,8 @@ func ownerAndTaskID(r *nethttp.Request) (domain.OwnerID, domain.TaskID, error) {
 // act. It loads the owner's task, applies act at the current time and saves it if that
 // changed anything: saving an unchanged copy could overwrite a change made since the load.
 // Both transitions are idempotent, so it returns 200 with the task even when nothing changed,
-// 400 if the id is malformed, 401 if the owner header is missing or malformed, and 404 if
-// the owner has no such task.
+// 400 if the id is malformed, 401 if the owner header is missing or malformed, 404 if the
+// owner has no such task, and 500 on an unexpected failure.
 func (h *TaskHandler) transition(act func(*domain.Task, time.Time)) nethttp.HandlerFunc {
 	return func(w nethttp.ResponseWriter, r *nethttp.Request) {
 		owner, id, err := ownerAndTaskID(r)
@@ -180,7 +183,8 @@ func (h *TaskHandler) transition(act func(*domain.Task, time.Time)) nethttp.Hand
 }
 
 // delete serves DELETE /tasks/{id}. It returns 204 with no body, 400 if the id is malformed,
-// 401 if the owner header is missing or malformed, and 404 if the owner has no such task.
+// 401 if the owner header is missing or malformed, 404 if the owner has no such task, and
+// 500 on an unexpected failure.
 func (h *TaskHandler) delete(w nethttp.ResponseWriter, r *nethttp.Request) {
 	owner, id, err := ownerAndTaskID(r)
 	if err != nil {

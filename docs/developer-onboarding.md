@@ -64,7 +64,8 @@ who can reach the port can act as any owner, listening beyond loopback has to be
 with the `BIND_HOST` environment variable (for example `0.0.0.0`); do that only on a network
 you trust. Routes are registered in
 [`task_handler.go`](../internal/task_management/infrastructure/http/task_handler.go).
-Errors are RFC 9457 `application/problem+json` responses, and every response is sent with
+Errors from the task handlers are RFC 9457 `application/problem+json` responses; an unknown
+path or unsupported method gets the router's plain-text 404 or 405. Every response is sent with
 `Cache-Control: no-store`. Storage is in memory, so tasks are lost on restart.
 For how a request flows through the code, see the [request pipeline](request-pipeline.md).
 
