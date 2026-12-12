@@ -277,6 +277,15 @@ func TestTaskHandler_Get_Failure_ReturnsProblem(t *testing.T) {
 			},
 		},
 		{
+			name:   "escaped characters stay escaped in instance",
+			owner:  ownerA,
+			target: func(taskResponse) string { return "/tasks/a%20b%3Fc%23d" },
+			want: func(target string) problemResponse {
+				return problemResponse{Type: "about:blank", Title: "Bad Request", Status: 400,
+					Detail: "invalid task id", Instance: target}
+			},
+		},
+		{
 			name:   "missing owner header",
 			owner:  "",
 			target: func(c taskResponse) string { return "/tasks/" + c.ID },

@@ -62,7 +62,8 @@ var problemRules = []problemRule{
 
 // writeProblem writes an RFC 9457 problem response with the given status and detail. The
 // type is always about:blank, so the title is the standard phrase for the status (for
-// example "Not Found" for 404), and the instance is the request path.
+// example "Not Found" for 404), and the instance is the request path, still percent-encoded
+// because RFC 9457 defines it as a URI reference.
 //
 // The order of the steps matters in Go, unlike in ASP.NET where the framework sequences
 // them for you. A ResponseWriter sends the status line and headers the moment WriteHeader
@@ -82,7 +83,7 @@ func writeProblem(w nethttp.ResponseWriter, r *nethttp.Request, status int, deta
 		Title:    nethttp.StatusText(status),
 		Status:   status,
 		Detail:   detail,
-		Instance: r.URL.Path,
+		Instance: r.URL.EscapedPath(),
 	}
 	if err := json.NewEncoder(w).Encode(body); err != nil {
 		slog.Warn("writing problem body", "error", err)
