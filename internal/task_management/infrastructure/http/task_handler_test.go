@@ -1,10 +1,12 @@
 package http_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -649,6 +651,30 @@ func TestTaskHandler_Create_UnexpectedFailure_ReturnsGeneric500WithoutLeaking(t 
 				t.Errorf("body %q leaks the underlying error", rec.Body)
 			}
 		})
+	}
+}
+
+// Not parallel: it swaps the process-wide default logger.
+func TestTaskHandler_CancelledRequest_ReturnsServiceUnavailableWithoutErrorLog(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	h := newTestHandler(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/tasks", nil)
+	req.Header.Set("X-Owner-ID", ownerA)
+	rec := httptest.NewRecorder()
+
+	h.ServeHTTP(rec, req)
+
+	assertProblem(t, rec, problemResponse{
+		Type: "about:blank", Title: "Service Unavailable", Status: 503,
+		Detail: "the request was cancelled", Instance: "/tasks",
+	})
+	if got := logs.String(); !strings.Contains(got, "level=INFO") || strings.Contains(got, "level=ERROR") {
+		t.Errorf("logs = %q, want an INFO entry and no ERROR entry", got)
 	}
 }
 

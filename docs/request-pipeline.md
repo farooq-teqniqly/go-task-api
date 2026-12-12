@@ -92,7 +92,8 @@ Things to notice:
   passes it to `fail`. Nothing unwinds the stack. A handler that forgets to `return` after
   `fail` would keep running and write a second response.
 - **`fail` is the only place that maps errors to statuses.** Expected errors match a rule
-  in `problemRules`. Anything else is logged and returned as a generic 500.
+  in `problemRules`. A request the client cancelled is logged at Info, not treated as a
+  fault. Anything else is logged and returned as a generic 500.
 - **The mux's own 404 and 405 skip the problem format.** They are plain text, because the
   mux answers them before any of our code runs.
 

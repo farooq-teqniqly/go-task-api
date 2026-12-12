@@ -1,6 +1,7 @@
 package http
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -88,9 +89,18 @@ func writeProblem(w nethttp.ResponseWriter, r *nethttp.Request, status int, deta
 	}
 }
 
-// fail writes the problem response for err. An error no rule matches is a server fault:
-// it is logged and the client sees only a generic 500.
+// fail writes the problem response for err. A cancelled request (the client went away) is
+// not a server fault, so it is logged at Info and answered with 503, which no one is left to
+// read. Any other error no rule matches is a server fault: it is logged and the client sees
+// only a generic 500.
 func fail(w nethttp.ResponseWriter, r *nethttp.Request, err error) {
+	// Both must hold: a store that cancels its own work while the request is live is a fault.
+	if errors.Is(err, context.Canceled) && errors.Is(r.Context().Err(), context.Canceled) {
+		slog.Info("request cancelled", "method", r.Method, "path", r.URL.Path)
+		writeProblem(w, r, nethttp.StatusServiceUnavailable, "the request was cancelled")
+		return
+	}
+
 	for _, rule := range problemRules {
 		if errors.Is(err, rule.target) {
 			writeProblem(w, r, rule.status, rule.detail)
