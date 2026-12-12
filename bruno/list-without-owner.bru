@@ -1,0 +1,19 @@
+meta {
+  name: List without owner
+  type: http
+  seq: 10
+}
+
+get {
+  url: {{baseUrl}}/tasks
+  body: none
+  auth: none
+}
+
+tests {
+  test("returns a 401 problem", function () {
+    expect(res.status).to.equal(401);
+    expect(res.getHeader("content-type")).to.equal("application/problem+json");
+    expect(res.body.status).to.equal(401);
+  });
+}
