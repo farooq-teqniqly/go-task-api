@@ -1,0 +1,304 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+const testOwner = "USER-7K2QXM9PZT"
+
+var testNow = func() time.Time { return time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC) }
+
+func postTask(t *testing.T, baseURL, title string) (*http.Response, []byte) {
+	t.Helper()
+
+	req, err := http.NewRequest(http.MethodPost, baseURL+"/tasks", strings.NewReader(`{"title":"`+title+`"}`))
+	if err != nil {
+		t.Fatalf("building request: %v", err)
+	}
+	req.Header.Set("X-Owner-ID", testOwner)
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("POST /tasks: %v", err)
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("reading body: %v", err)
+	}
+
+	return resp, body
+}
+
+func TestNewHandler_WiredGraph_CreatesThenReadsTask(t *testing.T) {
+	t.Parallel()
+	h, err := newHandler(testNow)
+	if err != nil {
+		t.Fatalf("newHandler() error = %v", err)
+	}
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+
+	created, body := postTask(t, srv.URL, "wired")
+
+	if created.StatusCode != http.StatusCreated {
+		t.Fatalf("POST status = %d, want 201; body = %s", created.StatusCode, body)
+	}
+	var task struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(body, &task); err != nil {
+		t.Fatalf("decoding %q: %v", body, err)
+	}
+	req, _ := http.NewRequest(http.MethodGet, srv.URL+created.Header.Get("Location"), nil)
+	req.Header.Set("X-Owner-ID", testOwner)
+	got, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("GET: %v", err)
+	}
+	defer got.Body.Close()
+	if got.StatusCode != http.StatusOK {
+		t.Errorf("GET status = %d, want 200", got.StatusCode)
+	}
+	if cc := got.Header.Get("Cache-Control"); cc != "no-store" {
+		t.Errorf("Cache-Control = %q, want no-store", cc)
+	}
+}
+
+func TestRun_ContextCancelled_ServesThenShutsDownGracefully(t *testing.T) {
+	t.Parallel()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	done := make(chan error, 1)
+	go func() { done <- run(ctx, ln, testNow) }()
+
+	resp, body := postTask(t, "http://"+ln.Addr().String(), "served")
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("POST status = %d, want 201; body = %s", resp.StatusCode, body)
+	}
+	cancel()
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("run() error = %v, want nil", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("run() did not return after the context was cancelled")
+	}
+	if conn, err := net.Dial("tcp", ln.Addr().String()); err == nil {
+		conn.Close()
+		t.Error("server still accepts connections after shutdown")
+	}
+}
+
+func TestListenAddr_Environment_ReturnsHostAndPort(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		env  map[string]string
+		want string
+	}{
+		{"defaults to loopback", nil, "127.0.0.1:8080"},
+		{"port override stays on loopback", map[string]string{"PORT": "9000"}, "127.0.0.1:9000"},
+		{"explicit wider binding", map[string]string{"BIND_HOST": "0.0.0.0"}, "0.0.0.0:8080"},
+		{"ipv6 host is bracketed", map[string]string{"BIND_HOST": "::1"}, "[::1]:8080"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := listenAddr(func(key string) string { return tt.env[key] })
+
+			if got != tt.want {
+				t.Errorf("listenAddr() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestNewServer_Handler_SetsTimeouts(t *testing.T) {
+	t.Parallel()
+
+	srv := newServer(http.NotFoundHandler())
+
+	tests := []struct {
+		name string
+		got  time.Duration
+		want time.Duration
+	}{
+		{"read header", srv.ReadHeaderTimeout, 2 * time.Second},
+		{"read", srv.ReadTimeout, 5 * time.Second},
+		{"write", srv.WriteTimeout, 10 * time.Second},
+		{"idle", srv.IdleTimeout, 30 * time.Second},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			if tt.got != tt.want {
+				t.Errorf("timeout = %v, want %v", tt.got, tt.want)
+			}
+		})
+	}
+}
+
+func TestGuardHost_ListenerAndHost_ReturnsStatus(t *testing.T) {
+	t.Parallel()
+	loopback := &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 8080}
+	wildcard := &net.TCPAddr{IP: net.IPv4zero, Port: 8080}
+
+	tests := []struct {
+		name string
+		addr net.Addr
+		host string
+		want int
+	}{
+		{"loopback address with port", loopback, "127.0.0.1:8080", http.StatusOK},
+		{"localhost in any case", loopback, "LocalHost:8080", http.StatusOK},
+		{"localhost without port", loopback, "localhost", http.StatusOK},
+		{"ipv6 loopback with port", loopback, "[::1]:8080", http.StatusOK},
+		{"ipv6 loopback without port", loopback, "[::1]", http.StatusOK},
+		{"foreign name", loopback, "attacker.example:8080", http.StatusMisdirectedRequest},
+		{"name that only starts like localhost", loopback, "localhost.attacker.example", http.StatusMisdirectedRequest},
+		{"non-loopback address", loopback, "192.0.2.1:8080", http.StatusMisdirectedRequest},
+		{"no host", loopback, "", http.StatusMisdirectedRequest},
+		{"wider binding accepts any name", wildcard, "api.example:8080", http.StatusOK},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h := guardHost(tt.addr, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+			req := httptest.NewRequest(http.MethodGet, "/tasks", nil)
+			req.Host = tt.host
+			rec := httptest.NewRecorder()
+
+			h.ServeHTTP(rec, req)
+
+			if rec.Code != tt.want {
+				t.Errorf("status for Host %q = %d, want %d", tt.host, rec.Code, tt.want)
+			}
+		})
+	}
+}
+
+func TestRun_LoopbackListenerForeignHost_Rejects(t *testing.T) {
+	t.Parallel()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- run(ctx, ln, testNow) }()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	req, err := http.NewRequest(http.MethodGet, "http://"+ln.Addr().String()+"/tasks", nil)
+	if err != nil {
+		t.Fatalf("building request: %v", err)
+	}
+	req.Host = "attacker.example"
+	req.Header.Set("X-Owner-ID", testOwner)
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("GET /tasks: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusMisdirectedRequest {
+		t.Errorf("status = %d, want 421", resp.StatusCode)
+	}
+	if cc := resp.Header.Get("Cache-Control"); cc != "no-store" {
+		t.Errorf("Cache-Control = %q, want no-store", cc)
+	}
+}
+
+// waitUntilRefused returns once addr no longer accepts connections.
+func waitUntilRefused(t *testing.T, addr string) {
+	t.Helper()
+
+	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		conn, err := net.Dial("tcp", addr)
+		if err != nil {
+			return
+		}
+		conn.Close()
+	}
+	t.Fatalf("%s still accepts connections", addr)
+}
+
+func TestRun_CancelledWithRequestInFlight_LetsItFinish(t *testing.T) {
+	t.Parallel()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	done := make(chan error, 1)
+	go func() { done <- run(ctx, ln, testNow) }()
+	conn, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	if err := conn.SetDeadline(time.Now().Add(4 * time.Second)); err != nil {
+		t.Fatalf("setting deadline: %v", err)
+	}
+	const body = `{"title":"in flight"}`
+	fmt.Fprintf(conn, "POST /tasks HTTP/1.1\r\nHost: localhost\r\nX-Owner-ID: %s\r\nContent-Length: %d\r\n"+
+		"Expect: 100-continue\r\n\r\n", testOwner, len(body))
+	reader := bufio.NewReader(conn)
+	// The server sends 100 Continue when the handler starts reading the body, so the request
+	// is known to be in flight.
+	interim, err := http.ReadResponse(reader, nil)
+	if err != nil || interim.StatusCode != http.StatusContinue {
+		t.Fatalf("interim response = %v, %v; want 100 Continue", interim, err)
+	}
+
+	cancel()
+	waitUntilRefused(t, ln.Addr().String())
+	if _, err := io.WriteString(conn, body); err != nil {
+		t.Fatalf("sending body: %v", err)
+	}
+
+	resp, err := http.ReadResponse(reader, nil)
+	if err != nil {
+		t.Fatalf("reading response: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		t.Errorf("status = %d, want 201", resp.StatusCode)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("run() error = %v, want nil", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("run() did not return")
+	}
+}

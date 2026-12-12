@@ -47,10 +47,38 @@ another context's `domain` package directly.
 Underscores in package names (`task_management`, `in_memory`) are intentional. See
 `CLAUDE-baseline.md`.
 
-The API is at the scaffolding stage. The `task_management` domain and
-`shared_kernel/domainid` are implemented and tested; the handler, repository, and
-`user_management` files are still placeholders, and `cmd/api/main.go` has an empty `main`
-that does not yet start a server.
+The `task_management` context is implemented end to end: domain, in-memory repository,
+and HTTP handler, wired in `cmd/api/main.go`. `shared_kernel/domainid` is implemented and
+tested too. The `user_management` files are still placeholders and are not wired in.
+
+## Running the API
+
+```sh
+go run ./cmd/api
+```
+
+The server listens on `127.0.0.1`, on the port in the `PORT` environment variable (default
+`8080`), and shuts down gracefully on Ctrl+C. There is no authentication yet: every request
+names its owner in an `X-Owner-ID` header (for example `USER-7K2QXM9PZT`). A missing or
+malformed header gets a 401 without a `WWW-Authenticate` challenge: RFC 9110 asks for one,
+but there is no authentication scheme to name until real authentication replaces the header.
+Because anyone who can reach the port can act as any owner, listening beyond loopback has to
+be asked for with the `BIND_HOST` environment variable (for example `0.0.0.0`); do that only
+on a network you trust. While the listener is on a loopback address, a request whose `Host`
+header is not `localhost` or a loopback IP gets a plain-text 421, so a web page cannot reach
+the API by pointing its own domain name at your machine (DNS rebinding). A wider binding
+accepts any `Host`. Routes are registered in
+[`task_handler.go`](../internal/task_management/infrastructure/http/task_handler.go). Errors
+from the task handlers are RFC 9457 `application/problem+json` responses; an unknown path or
+unsupported method gets the router's plain-text 404 or 405. Every response is sent with
+`Cache-Control: no-store`. Timestamps are RFC 3339 in UTC with up to nine fractional-second
+digits (trailing zeros are dropped), so compare them as times, not as strings. Storage is in
+memory, so tasks are lost on restart. For how a request flows through the code, see the
+[request pipeline](request-pipeline.md).
+
+```sh
+curl -i -X POST localhost:8080/tasks -H "X-Owner-ID: USER-7K2QXM9PZT" -d '{"title":"try it"}'
+```
 
 ## Running tests
 
