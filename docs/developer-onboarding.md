@@ -284,6 +284,11 @@ Wrap the body at 72 characters and explain why, not what.
 ## Pull requests
 
 - Keep the description under 200 words: what changed, why, and a short test note.
+- The `main` ruleset requires a pull request and these [CI](#continuous-integration) checks
+  to pass before merging: `build`, `analyze`, `e2e`, and `workflow-lint`. A skipped job
+  counts as passing, so docs-only and fork PRs are not blocked. A failed quality gate fails
+  `analyze`. Do not require `SonarCloud Code Analysis`, which docs-only and fork PRs never
+  report. Renaming one of these jobs means updating the ruleset too, or PRs wait forever.
 - Squash merge only: `gh pr merge <n> --squash --subject "<conventional title> (#<n>)"`.
 
 ## Conventions
