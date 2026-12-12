@@ -83,7 +83,8 @@ against it, so a change to a route, DTO, or status needs the matching spec edit.
 own 404 and 405 and the 503 for a cancelled request are not part of that check.
 
 ```sh
-curl -i -X POST localhost:8080/tasks -H "X-Owner-ID: USER-7K2QXM9PZT" -d '{"title":"try it"}'
+curl -i -X POST localhost:8080/tasks -H "X-Owner-ID: USER-7K2QXM9PZT" \
+  -H "Content-Type: application/json" -d '{"title":"try it"}'
 ```
 
 ## Running tests
