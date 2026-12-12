@@ -9,10 +9,13 @@ import (
 	"mime"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/farooq-teqniqly/go-task-api/internal/task_management/domain"
 
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/getkin/kin-openapi/openapi3filter"
@@ -233,5 +236,85 @@ func TestContractChecked_ResponseOutsideTheSpec_ReportsFailure(t *testing.T) {
 				t.Errorf("failures = %q, want one containing %q", reported.failures, tt.want)
 			}
 		})
+	}
+}
+
+// A response only has to fit what the document says, so a document that says less always
+// passes. This pins what the responses cannot: each body has a schema, no field of a
+// response schema is optional, and a created task comes with its Location.
+func TestOpenAPI_Responses_AreFullyDescribed(t *testing.T) {
+	t.Parallel()
+	doc := mustLoadContract(t).doc
+
+	for path, item := range doc.Paths.Map() {
+		for method, operation := range item.Operations() {
+			for status, response := range operation.Responses.Map() {
+				for mediaType, content := range response.Value.Content {
+					if content.Schema == nil {
+						t.Errorf("%s %s: %s %s has no schema", method, path, status, mediaType)
+					}
+				}
+			}
+		}
+	}
+
+	for _, name := range []string{"Task", "Problem"} {
+		schema := doc.Components.Schemas[name].Value
+		properties := slices.Sorted(maps.Keys(schema.Properties))
+		if required := slices.Sorted(slices.Values(schema.Required)); !slices.Equal(required, properties) {
+			t.Errorf("%s required = %v, want every property %v", name, required, properties)
+		}
+	}
+
+	location := doc.Paths.Value("/tasks").Post.Responses.Status(http.StatusCreated).Value.Headers["Location"]
+	if location == nil || !location.Value.Required {
+		t.Error("POST /tasks: 201 does not require a Location header")
+	}
+}
+
+// Only accepted requests are validated, and the handler tests send canonical ids, so they
+// cannot show that the id patterns match what the domain parses.
+func TestOpenAPI_IDPatterns_AnyForm_AcceptWhatTheDomainParses(t *testing.T) {
+	t.Parallel()
+	parameters := mustLoadContract(t).doc.Components.Parameters
+
+	ids := []struct {
+		parameter string
+		prefix    string
+		parse     func(string) error
+	}{
+		{"OwnerID", "USER", func(s string) error { _, err := domain.ParseOwnerID(s); return err }},
+		{"TaskID", "TASK", func(s string) error { _, err := domain.ParseTaskID(s); return err }},
+	}
+	forms := []struct {
+		name  string
+		form  func(prefix string) string
+		valid bool
+	}{
+		{"canonical", func(p string) string { return p + "-7K2QXM9PZT" }, true},
+		{"lowercase", func(p string) string { return strings.ToLower(p + "-7K2QXM9PZT") }, true},
+		{"letters read as digits", func(p string) string { return p + "-OoIiLl9PZT" }, true},
+		{"letter U", func(p string) string { return p + "-7K2QXM9PZU" }, false},
+		{"body too short", func(p string) string { return p + "-7K2QXM9PZ" }, false},
+		{"body too long", func(p string) string { return p + "-7K2QXM9PZTT" }, false},
+		{"no dash", func(p string) string { return p + "7K2QXM9PZT" }, false},
+		{"another prefix", func(string) string { return "NOPE-7K2QXM9PZT" }, false},
+	}
+
+	for _, id := range ids {
+		for _, f := range forms {
+			t.Run(id.parameter+"/"+f.name, func(t *testing.T) {
+				t.Parallel()
+				value := f.form(id.prefix)
+				pattern := regexp.MustCompile(parameters[id.parameter].Value.Schema.Value.Pattern)
+
+				documented, parsed := pattern.MatchString(value), id.parse(value) == nil
+
+				if documented != f.valid || parsed != f.valid {
+					t.Errorf("%q: pattern matches = %t, domain parses = %t, want both %t",
+						value, documented, parsed, f.valid)
+				}
+			})
+		}
 	}
 }
