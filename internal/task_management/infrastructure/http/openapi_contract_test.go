@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"unicode"
 
 	"github.com/farooq-teqniqly/go-task-api/internal/task_management/domain"
 
@@ -309,6 +310,16 @@ func usesComponent(schema *openapi3.SchemaRef, names []string) bool {
 	return found && slices.Contains(names, name)
 }
 
+// alternateCase lowercases every other letter of s, starting with the first.
+func alternateCase(s string) string {
+	mixed := []byte(s)
+	for i := 0; i < len(mixed); i += 2 {
+		mixed[i] = byte(unicode.ToLower(rune(mixed[i])))
+	}
+
+	return string(mixed)
+}
+
 // Only accepted requests are validated, and the handler tests send canonical ids, so they
 // cannot show that the id patterns match what the domain parses.
 func TestOpenAPI_IDPatterns_AnyForm_AcceptWhatTheDomainParses(t *testing.T) {
@@ -330,6 +341,7 @@ func TestOpenAPI_IDPatterns_AnyForm_AcceptWhatTheDomainParses(t *testing.T) {
 	}{
 		{"canonical", func(p string) string { return p + "-7K2QXM9PZT" }, true},
 		{"lowercase", func(p string) string { return strings.ToLower(p + "-7K2QXM9PZT") }, true},
+		{"mixed case", func(p string) string { return alternateCase(p + "-7K2QXM9PZT") }, true},
 		{"letters read as digits", func(p string) string { return p + "-OoIiLl9PZT" }, true},
 		{"letter U", func(p string) string { return p + "-7K2QXM9PZU" }, false},
 		{"body too short", func(p string) string { return p + "-7K2QXM9PZ" }, false},

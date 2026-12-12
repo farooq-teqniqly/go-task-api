@@ -144,9 +144,9 @@ The check cannot see everything:
 - A response only has to fit the spec, so a looser spec still passes. The contract tests
   require every body, or each item of a list, to use the `Task` or `Problem` schema. They
   require those two to be closed, non-null objects with every property required, the
-  `Location` header to be required, and the id parameter patterns to match the domain's
-  parsing. Other constraints, such as lengths, enums, formats, response id patterns, and
-  required request parts, are not pinned.
+  `Location` header to be required, and the id parameter patterns to agree with the domain's
+  parsing on sample ids. Other constraints, such as lengths, enums, formats, response id
+  patterns, and required request parts, are not pinned.
 
 The helper and the `want` table live in the `task_management` test package, and the table
 covers the whole spec file. Before adding another context's endpoints, move the helper to a
