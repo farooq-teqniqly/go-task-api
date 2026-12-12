@@ -18,6 +18,7 @@ until you see the whole path.
 | `serve` | Opens the listener and arranges for Ctrl+C to cancel a context | Not unit-tested; checked by hand |
 | `listenAddr` | Builds the listen address from `BIND_HOST` and `PORT` | `TestListenAddr_...` |
 | `run` | Builds the handler, serves until the context is cancelled, then shuts down | `TestRun_...` |
+| `guardHost` | On a loopback listener, rejects a foreign `Host` header | `TestGuardHost_...`, `TestRun_...` |
 | `newServer` | Sets the server's timeouts | `TestNewServer_...` |
 | `newHandler` | Wires the repository, handler and routes (the composition root) | `TestNewHandler_...` |
 
@@ -37,6 +38,7 @@ sequenceDiagram
     run->>newHandler: newHandler(now)
     Note over newHandler: NewTaskRepository (in memory)<br/>NewTaskHandler(repo, now)<br/>Routes(): ServeMux wrapped by withSafeHeaders
     newHandler-->>run: http.Handler
+    Note over run: guardHost wraps it if the listener is on loopback
     run->>Server: go Serve(listener)
     Note over run: blocks in select until ctx is done or Serve fails
     OS-->>run: Ctrl+C cancels ctx
@@ -63,6 +65,7 @@ sequenceDiagram
 
     Client->>Server: POST /tasks with X-Owner-ID header and JSON body
     Note over Server: each request runs on its own goroutine
+    Note over Server,Headers: guardHost (loopback listener only) answers a foreign Host with 421
     Server->>Headers: ServeHTTP(w, r)
     Headers->>Headers: set Cache-Control and X-Content-Type-Options
     Headers->>Mux: ServeHTTP(w, r)
@@ -96,7 +99,7 @@ Things to notice:
   in `problemRules`. A request the client cancelled is logged at Info, not treated as a
   fault. Anything else is logged and returned as a generic 500.
 - **The mux's own 404 and 405 skip the problem format.** They are plain text, because the
-  mux answers them without calling a handler. Only `withSafeHeaders` has run by then.
+  mux answers them without calling a handler. Only `guardHost` and `withSafeHeaders` have run by then.
 
 ## Where this differs from ASP.NET
 
@@ -104,6 +107,7 @@ Things to notice:
 |---|---|
 | `newHandler` and `Routes` | `Program.cs`: service registration and `app.MapGet(...)` |
 | `ServeMux` | Endpoint routing |
+| `guardHost` | Host Filtering middleware (`AllowedHosts`), limited here to loopback listeners |
 | `withSafeHeaders` | A middleware registered with `app.Use(...)`, written by hand as a function that wraps a handler |
 | `TaskHandler.create` and friends | Minimal API endpoint or controller action |
 | `fail` and `problemRules` | `UseExceptionHandler` plus `ProblemDetails`, except nothing throws, so every handler calls it explicitly |

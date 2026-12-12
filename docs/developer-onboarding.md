@@ -62,7 +62,10 @@ The server listens on `127.0.0.1`, on the port in the `PORT` environment variabl
 names its owner in an `X-Owner-ID` header (for example `USER-7K2QXM9PZT`). Because anyone
 who can reach the port can act as any owner, listening beyond loopback has to be asked for
 with the `BIND_HOST` environment variable (for example `0.0.0.0`); do that only on a network
-you trust. Routes are registered in
+you trust. While the listener is on a loopback address, a request whose `Host` header is not
+`localhost` or a loopback IP gets a plain-text 421, so a web page cannot reach the API by
+pointing its own domain name at your machine (DNS rebinding). A wider binding accepts any
+`Host`. Routes are registered in
 [`task_handler.go`](../internal/task_management/infrastructure/http/task_handler.go).
 Errors from the task handlers are RFC 9457 `application/problem+json` responses; an unknown
 path or unsupported method gets the router's plain-text 404 or 405. Every response is sent with

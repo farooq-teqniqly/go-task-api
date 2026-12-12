@@ -162,6 +162,77 @@ func TestNewServer_Handler_SetsTimeouts(t *testing.T) {
 	}
 }
 
+func TestGuardHost_ListenerAndHost_ReturnsStatus(t *testing.T) {
+	t.Parallel()
+	loopback := &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 8080}
+	wildcard := &net.TCPAddr{IP: net.IPv4zero, Port: 8080}
+
+	tests := []struct {
+		name string
+		addr net.Addr
+		host string
+		want int
+	}{
+		{"loopback address with port", loopback, "127.0.0.1:8080", http.StatusOK},
+		{"localhost in any case", loopback, "LocalHost:8080", http.StatusOK},
+		{"localhost without port", loopback, "localhost", http.StatusOK},
+		{"ipv6 loopback with port", loopback, "[::1]:8080", http.StatusOK},
+		{"ipv6 loopback without port", loopback, "[::1]", http.StatusOK},
+		{"foreign name", loopback, "attacker.example:8080", http.StatusMisdirectedRequest},
+		{"name that only starts like localhost", loopback, "localhost.attacker.example", http.StatusMisdirectedRequest},
+		{"non-loopback address", loopback, "192.0.2.1:8080", http.StatusMisdirectedRequest},
+		{"no host", loopback, "", http.StatusMisdirectedRequest},
+		{"wider binding accepts any name", wildcard, "api.example:8080", http.StatusOK},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h := guardHost(tt.addr, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+			req := httptest.NewRequest(http.MethodGet, "/tasks", nil)
+			req.Host = tt.host
+			rec := httptest.NewRecorder()
+
+			h.ServeHTTP(rec, req)
+
+			if rec.Code != tt.want {
+				t.Errorf("status for Host %q = %d, want %d", tt.host, rec.Code, tt.want)
+			}
+		})
+	}
+}
+
+func TestRun_LoopbackListenerForeignHost_Rejects(t *testing.T) {
+	t.Parallel()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- run(ctx, ln, testNow) }()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	req, err := http.NewRequest(http.MethodGet, "http://"+ln.Addr().String()+"/tasks", nil)
+	if err != nil {
+		t.Fatalf("building request: %v", err)
+	}
+	req.Host = "attacker.example"
+	req.Header.Set("X-Owner-ID", testOwner)
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("GET /tasks: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusMisdirectedRequest {
+		t.Errorf("status = %d, want 421", resp.StatusCode)
+	}
+}
+
 // waitUntilRefused returns once addr no longer accepts connections.
 func waitUntilRefused(t *testing.T, addr string) {
 	t.Helper()
@@ -195,7 +266,7 @@ func TestRun_CancelledWithRequestInFlight_LetsItFinish(t *testing.T) {
 		t.Fatalf("setting deadline: %v", err)
 	}
 	const body = `{"title":"in flight"}`
-	fmt.Fprintf(conn, "POST /tasks HTTP/1.1\r\nHost: api\r\nX-Owner-ID: %s\r\nContent-Length: %d\r\n"+
+	fmt.Fprintf(conn, "POST /tasks HTTP/1.1\r\nHost: localhost\r\nX-Owner-ID: %s\r\nContent-Length: %d\r\n"+
 		"Expect: 100-continue\r\n\r\n", testOwner, len(body))
 	reader := bufio.NewReader(conn)
 	// The server sends 100 Continue when the handler starts reading the body, so the request

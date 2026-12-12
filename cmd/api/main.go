@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -99,6 +100,41 @@ func newServer(handler http.Handler) *http.Server {
 	}
 }
 
+// guardHost protects a loopback listener from DNS rebinding, where a web page points its own
+// domain name at 127.0.0.1 so that the browser lets it call this API as its own origin. Such
+// a request still names that domain in its Host header, so on a loopback address anything
+// but localhost or a loopback IP gets 421. A wider binding was asked for explicitly and may
+// be reached by any name, so next is returned unwrapped.
+func guardHost(addr net.Addr, next http.Handler) http.Handler {
+	tcp, ok := addr.(*net.TCPAddr)
+	if !ok || !tcp.IP.IsLoopback() {
+		return next
+	}
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !isLoopbackHost(r.Host) {
+			http.Error(w, "this server only answers to localhost or a loopback address", http.StatusMisdirectedRequest)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// isLoopbackHost reports whether a Host header value, with or without a port, names this
+// machine.
+func isLoopbackHost(hostport string) bool {
+	host, _, err := net.SplitHostPort(hostport)
+	if err != nil {
+		host = strings.Trim(hostport, "[]")
+	}
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+
+	return ip != nil && ip.IsLoopback()
+}
+
 // run builds the handler and serves requests on ln until ctx is cancelled, then shuts
 // down gracefully: the server stops accepting connections and lets in-flight requests
 // finish for up to shutdownTimeout. It returns nil after a clean shutdown and an error if
@@ -110,7 +146,7 @@ func run(ctx context.Context, ln net.Listener, now func() time.Time) error {
 		return err
 	}
 
-	srv := newServer(handler)
+	srv := newServer(guardHost(ln.Addr(), handler))
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- srv.Serve(ln) }()
 
