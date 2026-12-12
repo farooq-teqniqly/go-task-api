@@ -13,6 +13,7 @@ commits.
 - [End-to-end tests with Bruno](#end-to-end-tests-with-bruno)
 - [Adding an endpoint](#adding-an-endpoint)
 - [Git hooks](#git-hooks)
+- [Continuous integration](#continuous-integration)
 - [Commit messages](#commit-messages)
 - [Pull requests](#pull-requests)
 - [Conventions](#conventions)
@@ -49,6 +50,7 @@ it, none of the checks below run locally.
 ## Project layout
 
 ```
+.github/workflows/               GitHub Actions CI
 bruno/                           Bruno collection: end-to-end tests against a running API
 cmd/api/                         composition root; the only place concrete types are wired
 internal/<context>/
@@ -150,7 +152,8 @@ The collection in [`bruno/`](../bruno) calls a running API: it creates a task, l
 completes, reopens, and deletes it, reading it back after completing and reopening to prove
 each change was saved. It also checks the 404, 401, and 400 errors, and fetches the
 OpenAPI document. Each run creates its own task and deletes it, so you can run it again
-without editing anything. Neither `go test` nor the git hooks run it.
+without editing anything. Neither `go test` nor the git hooks run it;
+[CI](#continuous-integration) does.
 
 Start the API first ([Running the API](#running-the-api)), then pick one:
 
@@ -184,7 +187,7 @@ Work test first, so the contract check covers the new route from the start:
    `h.Routes()` directly skips validation. Run the tests and see them fail.
 4. Register the route, write the handler, and run the tests again.
 5. Add a request to the [Bruno collection](#end-to-end-tests-with-bruno) and run it. When a
-   route, DTO, or status changes later, update the matching request too: nothing runs the
+   route, DTO, or status changes later, update the matching request too: only CI runs the
    collection for you.
 
 The check cannot see everything:
@@ -223,6 +226,31 @@ Notes:
   (e.g. other `//go:embed` assets) are not detected by the pre-push skip check.
 - Do not bypass with `--no-verify` unless there is a specific reason.
 - If a hook reports `go not found`, put Go on your `PATH` for the shell git uses.
+
+## Continuous integration
+
+[`ci.yaml`](../.github/workflows/ci.yaml) runs on pull requests, pushes to `main`, and
+manual dispatch.
+
+| Job | Does |
+|-----|------|
+| `changes` | Detects whether anything that can affect the build changed |
+| `build` | `gofmt -l`, `go vet`, `go build`, `go test` with the race detector and coverage, then SonarQube Cloud analysis, which waits for the quality gate |
+| `e2e` | Builds and starts the API, then runs the [Bruno collection](#end-to-end-tests-with-bruno) against it |
+| `workflow-lint` | `actionlint` on the workflows and `shellcheck` on `.githooks/` |
+
+Notes:
+
+- `build`, `e2e`, and `workflow-lint` are skipped for changes that touch none of the paths listed in
+  the `changes` job, such as docs-only PRs. That list repeats `code_pattern` in
+  [`pre-push`](../.githooks/pre-push) and adds `bruno/` and the CI files, so change both
+  together.
+- Pull requests from forks are tested but not analyzed, because they cannot read
+  `SONAR_TOKEN`. Every other run fails if the token is missing.
+- Results are in the
+  [SonarQube Cloud project](https://sonarcloud.io/project/overview?id=farooq-teqniqly_go-task-api),
+  configured by [`sonar-project.properties`](../sonar-project.properties). Analysis needs
+  the `SONAR_TOKEN` repository secret, and Automatic Analysis turned off in the project.
 
 ## Commit messages
 

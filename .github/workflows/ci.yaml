@@ -1,0 +1,198 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  # Docs-only changes are skipped per job rather than with a trigger-level `paths`
+  # filter: a skipped job still reports a status, so a required check never hangs.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      code: ${{ github.event_name == 'workflow_dispatch' && 'true' || steps.filter.outputs.code }}
+
+    steps:
+      # On pull_request the filter asks the GitHub API and needs no working tree.
+      # On push it diffs with git against the commit that was on main before.
+      - name: Checkout code
+        if: github.event_name == 'push'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      # Mirrors code_pattern in .githooks/pre-push, plus bruno/ and the files that
+      # configure CI.
+      - name: Detect build-relevant changes
+        id: filter
+        if: github.event_name != 'workflow_dispatch'
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        with:
+          filters: |
+            code:
+              - "**/*.go"
+              - "go.{mod,sum,work,work.sum}"
+              - "**/testdata/**"
+              - "bruno/**"
+              - "internal/openapi/openapi.yaml"
+              - ".github/workflows/**"
+              - ".githooks/**"
+              - "sonar-project.properties"
+
+  build:
+    needs: changes
+    # `!= 'false'` with `!cancelled()` runs the job when change detection itself
+    # fails; a plain `== 'true'` would skip it, and a skipped check passes.
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+
+    env:
+      # A fork PR cannot read SONAR_TOKEN, so it is tested but not analyzed.
+      ANALYZE: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # SonarQube needs full history to attribute new code.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Check formatting
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            printf 'These files need gofmt:\n%s\n' "$unformatted" >&2
+            exit 1
+          fi
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Build
+        run: go build ./...
+
+      - name: Test with race detector and coverage
+        run: go test -race -covermode=atomic -coverpkg=./... -coverprofile=coverage.out ./...
+
+      # The token is exposed only to the two steps that need it, never to the tests.
+      - name: Validate SONAR_TOKEN
+        if: env.ANALYZE == 'true'
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: |
+          if [ -z "${SONAR_TOKEN}" ]; then
+            echo "SONAR_TOKEN is not available to this run; add it to the repository secrets (Dependabot runs need it in the Dependabot secrets)." >&2
+            exit 1
+          fi
+
+      - name: SonarQube analysis
+        if: env.ANALYZE == 'true'
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+
+  e2e:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+
+    env:
+      BRUNO_CLI_VERSION: "4.4.0"
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+
+      - name: Install Bruno CLI
+        run: npm install --global --ignore-scripts "@usebruno/cli@${BRUNO_CLI_VERSION}"
+
+      - name: Build the API
+        run: go build -o "$RUNNER_TEMP/api" ./cmd/api
+
+      # One step, so the server lives exactly as long as the collection run. `go run` is
+      # avoided because killing it can leave the compiled server running.
+      - name: Run the Bruno collection against the API
+        run: |
+          "$RUNNER_TEMP/api" > "$RUNNER_TEMP/api.log" 2>&1 &
+          api_pid=$!
+          trap 'kill "$api_pid" 2>/dev/null || true; cat "$RUNNER_TEMP/api.log"' EXIT
+
+          curl --silent --show-error --fail --output /dev/null \
+            --retry 30 --retry-delay 1 --retry-connrefused \
+            http://127.0.0.1:8080/openapi.yaml
+
+          cd bruno
+          bru run --env local
+
+  workflow-lint:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+
+    env:
+      # actionlint has no first-party action, so it is pinned by version and checksum.
+      # Bump both together; the hash is from the release's checksums.txt.
+      ACTIONLINT_VERSION: "1.7.12"
+      ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install actionlint
+        run: |
+          url="https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          # --proto-redir keeps a redirect from downgrading the download to plain HTTP.
+          curl --silent --show-error --location --fail --max-time 120 \
+            --proto '=https' --proto-redir '=https' --tlsv1.2 \
+            --output actionlint.tar.gz "$url"
+          echo "${ACTIONLINT_SHA256}  actionlint.tar.gz" | sha256sum --check --strict
+          tar -xzf actionlint.tar.gz actionlint
+          sudo mv actionlint /usr/local/bin/
+
+      # actionlint silently skips checking `run:` blocks when shellcheck is missing.
+      - name: Verify shellcheck is present
+        run: shellcheck --version
+
+      - name: Lint workflows
+        run: actionlint -color
+
+      - name: Lint git hooks
+        run: shellcheck .githooks/*
