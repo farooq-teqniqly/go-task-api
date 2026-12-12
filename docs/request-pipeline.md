@@ -1,0 +1,109 @@
+# Request pipeline
+
+How the API starts, serves a request, and shuts down. Read this next to
+[`cmd/api/main.go`](../cmd/api/main.go) and
+[`task_handler.go`](../internal/task_management/infrastructure/http/task_handler.go).
+
+Go has no framework that wires these pieces for you. Each arrow below is an ordinary
+function call that you can find in the source, which is why the code can feel disjointed
+until you see the whole path.
+
+## Startup and shutdown
+
+`main.go` is split into four small functions so the parts that can be tested are tested:
+
+| Function | Job | Tested by |
+|---|---|---|
+| `main` | Calls `serve`, logs and exits non-zero on error | `curl` run |
+| `serve` | Reads `PORT`, opens the listener, arranges for Ctrl+C to cancel a context | `curl` run |
+| `run` | Builds the handler, serves until the context is cancelled, then shuts down | `TestRun_...` |
+| `newHandler` | Wires the repository, handler and routes (the composition root) | `TestNewHandler_...` |
+
+```mermaid
+sequenceDiagram
+    participant OS
+    participant main
+    participant serve
+    participant run
+    participant newHandler
+    participant Server as http.Server
+
+    main->>serve: serve()
+    serve->>serve: signal.NotifyContext (Ctrl+C or SIGTERM cancels ctx)
+    serve->>serve: read PORT, net.Listen
+    serve->>run: run(ctx, listener, time.Now)
+    run->>newHandler: newHandler(now)
+    Note over newHandler: NewTaskRepository (in memory)<br/>NewTaskHandler(repo, now)<br/>Routes(): ServeMux wrapped by withSafeHeaders
+    newHandler-->>run: http.Handler
+    run->>Server: go Serve(listener)
+    Note over run: blocks in select until ctx is done or Serve fails
+    OS-->>run: Ctrl+C cancels ctx
+    run->>Server: Shutdown (waits up to 10s for in-flight requests)
+    Server-->>run: Serve returns ErrServerClosed
+    run-->>main: nil
+```
+
+## One request
+
+The example is `POST /tasks`. Every route has the same shape: parse the owner, parse the
+input, call the domain, call the repository, write a response.
+
+```mermaid
+sequenceDiagram
+    participant Client
+    participant Server as http.Server
+    participant Headers as withSafeHeaders
+    participant Mux as ServeMux
+    participant Handler as TaskHandler.create
+    participant Domain as domain
+    participant Repo as in_memory repository
+    participant Fail as fail and writeProblem
+
+    Client->>Server: POST /tasks with X-Owner-ID header and JSON body
+    Note over Server: each request runs on its own goroutine
+    Server->>Headers: ServeHTTP(w, r)
+    Headers->>Headers: set Cache-Control and X-Content-Type-Options
+    Headers->>Mux: ServeHTTP(w, r)
+    alt no route matches
+        Mux-->>Client: 404 or 405 as text/plain (handler never runs)
+    else route matches
+        Mux->>Handler: create(w, r)
+        Handler->>Domain: ParseOwnerID(header)
+        Handler->>Handler: decodeJSON(body)
+        Handler->>Domain: NewTitle, then NewTask(title, owner, now())
+        Handler->>Repo: Add(ctx, task)
+        alt any step returned an error
+            Handler->>Fail: fail(w, r, err)
+            Fail->>Fail: errors.Is over problemRules
+            Fail-->>Client: Content-Type application/problem+json, status, JSON body
+        else success
+            Handler-->>Client: Location header, 201, JSON body (writeJSON)
+        end
+    end
+```
+
+Things to notice:
+
+- **Headers before body.** `withSafeHeaders` sets its headers before the mux runs. The
+  response writers (`writeJSON`, `writeProblem`) set `Content-Type`, then call
+  `WriteHeader`, then write the body. Headers set after `WriteHeader` are ignored.
+- **Errors are values, not exceptions.** Each step returns an `error` and the handler
+  passes it to `fail`. Nothing unwinds the stack. A handler that forgets to `return` after
+  `fail` would keep running and write a second response.
+- **`fail` is the only place that maps errors to statuses.** Expected errors match a rule
+  in `problemRules`. Anything else is logged and returned as a generic 500.
+- **The mux's own 404 and 405 skip the problem format.** They are plain text, because the
+  mux answers them before any of our code runs.
+
+## Where this differs from ASP.NET
+
+| Here | ASP.NET equivalent |
+|---|---|
+| `newHandler` and `Routes` | `Program.cs`: service registration and `app.MapGet(...)` |
+| `ServeMux` | Endpoint routing |
+| `withSafeHeaders` | A middleware registered with `app.Use(...)`, written by hand as a function that wraps a handler |
+| `TaskHandler.create` and friends | Minimal API endpoint or controller action |
+| `fail` and `problemRules` | `UseExceptionHandler` plus `ProblemDetails`, except nothing throws, so every handler calls it explicitly |
+| `run` | `host.RunAsync(token)` with graceful shutdown |
+| `ctx` from `signal.NotifyContext` | `CancellationToken` tied to `IHostApplicationLifetime` |
+| Goroutine per request | Thread-pool work item per request |

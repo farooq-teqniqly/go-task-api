@@ -1,0 +1,653 @@
+package http_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/farooq-teqniqly/go-task-api/internal/task_management/domain"
+	"github.com/farooq-teqniqly/go-task-api/internal/task_management/infrastructure/in_memory"
+
+	taskhttp "github.com/farooq-teqniqly/go-task-api/internal/task_management/infrastructure/http"
+)
+
+const (
+	ownerA = "USER-7K2QXM9PZT"
+	ownerB = "USER-3F8WGH5NCD"
+)
+
+var fixedNow = time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
+
+var taskIDPattern = regexp.MustCompile(`^TASK-[0-9A-HJKMNP-TV-Z]{10}$`)
+
+type taskResponse struct {
+	ID        string `json:"id"`
+	Title     string `json:"title"`
+	Status    string `json:"status"`
+	OwnerID   string `json:"owner_id"`
+	CreatedAt string `json:"created_at"`
+	UpdatedAt string `json:"updated_at"`
+}
+
+func newTestHandler(t *testing.T) http.Handler {
+	t.Helper()
+
+	h, err := taskhttp.NewTaskHandler(in_memory.NewTaskRepository(), func() time.Time { return fixedNow })
+	if err != nil {
+		t.Fatalf("NewTaskHandler() error = %v", err)
+	}
+
+	return h.Routes()
+}
+
+func do(t *testing.T, h http.Handler, method, target, owner, body string) *httptest.ResponseRecorder {
+	t.Helper()
+
+	req := httptest.NewRequest(method, target, strings.NewReader(body))
+	if owner != "" {
+		req.Header.Set("X-Owner-ID", owner)
+	}
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	return rec
+}
+
+func decodeTask(t *testing.T, rec *httptest.ResponseRecorder) taskResponse {
+	t.Helper()
+
+	var got taskResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decoding body %q: %v", rec.Body.String(), err)
+	}
+
+	return got
+}
+
+func TestTaskHandler_Create_ValidRequest_ReturnsCreatedTask(t *testing.T) {
+	t.Parallel()
+	h := newTestHandler(t)
+
+	rec := do(t, h, http.MethodPost, "/tasks", ownerA, `{"title":"  Write the handler  "}`)
+
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("status = %d, want %d; body = %s", rec.Code, http.StatusCreated, rec.Body)
+	}
+	if got := rec.Header().Get("Content-Type"); got != "application/json" {
+		t.Errorf("Content-Type = %q, want application/json", got)
+	}
+	got := decodeTask(t, rec)
+	if !taskIDPattern.MatchString(got.ID) {
+		t.Errorf("id = %q, want TASK-<10 base32 chars>", got.ID)
+	}
+	if loc := rec.Header().Get("Location"); loc != "/tasks/"+got.ID {
+		t.Errorf("Location = %q, want %q", loc, "/tasks/"+got.ID)
+	}
+	want := taskResponse{
+		ID:        got.ID,
+		Title:     "Write the handler",
+		Status:    "open",
+		OwnerID:   ownerA,
+		CreatedAt: "2026-01-02T03:04:05Z",
+		UpdatedAt: "2026-01-02T03:04:05Z",
+	}
+	if got != want {
+		t.Errorf("body = %+v, want %+v", got, want)
+	}
+}
+
+type problemResponse struct {
+	Type     string `json:"type"`
+	Title    string `json:"title"`
+	Status   int    `json:"status"`
+	Detail   string `json:"detail"`
+	Instance string `json:"instance"`
+}
+
+func assertProblem(t *testing.T, rec *httptest.ResponseRecorder, want problemResponse) {
+	t.Helper()
+
+	if rec.Code != want.Status {
+		t.Fatalf("status = %d, want %d; body = %s", rec.Code, want.Status, rec.Body)
+	}
+	if got := rec.Header().Get("Content-Type"); got != "application/problem+json" {
+		t.Errorf("Content-Type = %q, want application/problem+json", got)
+	}
+	var got problemResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decoding body %q: %v", rec.Body.String(), err)
+	}
+	if got != want {
+		t.Errorf("problem = %+v, want %+v", got, want)
+	}
+}
+
+func TestTaskHandler_Create_InvalidRequest_ReturnsProblem(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		owner string
+		body  string
+		want  problemResponse
+	}{
+		{
+			name:  "missing owner header",
+			owner: "",
+			body:  `{"title":"x"}`,
+			want: problemResponse{Type: "about:blank", Title: "Unauthorized", Status: 401,
+				Detail: "a valid X-Owner-ID header is required", Instance: "/tasks"},
+		},
+		{
+			name:  "malformed owner header",
+			owner: "not-an-owner",
+			body:  `{"title":"x"}`,
+			want: problemResponse{Type: "about:blank", Title: "Unauthorized", Status: 401,
+				Detail: "a valid X-Owner-ID header is required", Instance: "/tasks"},
+		},
+		{
+			name:  "body is not json",
+			owner: ownerA,
+			body:  `{"title":`,
+			want: problemResponse{Type: "about:blank", Title: "Bad Request", Status: 400,
+				Detail: "request body must be a JSON object with a title", Instance: "/tasks"},
+		},
+		{
+			name:  "unknown field",
+			owner: ownerA,
+			body:  `{"title":"x","status":"done"}`,
+			want: problemResponse{Type: "about:blank", Title: "Bad Request", Status: 400,
+				Detail: "request body must be a JSON object with a title", Instance: "/tasks"},
+		},
+		{
+			name:  "blank title",
+			owner: ownerA,
+			body:  `{"title":"   "}`,
+			want: problemResponse{Type: "about:blank", Title: "Bad Request", Status: 400,
+				Detail: "title is required", Instance: "/tasks"},
+		},
+		{
+			name:  "title too long",
+			owner: ownerA,
+			body:  `{"title":"` + strings.Repeat("a", 151) + `"}`,
+			want: problemResponse{Type: "about:blank", Title: "Bad Request", Status: 400,
+				Detail: "title is too long", Instance: "/tasks"},
+		},
+		{
+			name:  "title with control character",
+			owner: ownerA,
+			body:  `{"title":"a\u0007b"}`,
+			want: problemResponse{Type: "about:blank", Title: "Bad Request", Status: 400,
+				Detail: "title contains invalid characters", Instance: "/tasks"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h := newTestHandler(t)
+
+			rec := do(t, h, http.MethodPost, "/tasks", tt.owner, tt.body)
+
+			assertProblem(t, rec, tt.want)
+		})
+	}
+}
+
+const missingTaskID = "TASK-0000000000"
+
+func createTask(t *testing.T, h http.Handler, owner, title string) taskResponse {
+	t.Helper()
+
+	rec := do(t, h, http.MethodPost, "/tasks", owner, `{"title":"`+title+`"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("creating task: status = %d, body = %s", rec.Code, rec.Body)
+	}
+
+	return decodeTask(t, rec)
+}
+
+func TestTaskHandler_Get_ExistingTask_ReturnsTask(t *testing.T) {
+	t.Parallel()
+	h := newTestHandler(t)
+	created := createTask(t, h, ownerA, "Find me")
+
+	rec := do(t, h, http.MethodGet, "/tasks/"+created.ID, ownerA, "")
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body = %s", rec.Code, rec.Body)
+	}
+	if got := rec.Header().Get("Content-Type"); got != "application/json" {
+		t.Errorf("Content-Type = %q, want application/json", got)
+	}
+	if got := decodeTask(t, rec); got != created {
+		t.Errorf("body = %+v, want %+v", got, created)
+	}
+}
+
+func TestTaskHandler_Get_Failure_ReturnsProblem(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		owner  string
+		target func(created taskResponse) string
+		want   func(target string) problemResponse
+	}{
+		{
+			name:   "missing task",
+			owner:  ownerA,
+			target: func(taskResponse) string { return "/tasks/" + missingTaskID },
+			want: func(target string) problemResponse {
+				return problemResponse{Type: "about:blank", Title: "Not Found", Status: 404,
+					Detail: "task not found", Instance: target}
+			},
+		},
+		{
+			name:   "another owner's task",
+			owner:  ownerB,
+			target: func(c taskResponse) string { return "/tasks/" + c.ID },
+			want: func(target string) problemResponse {
+				return problemResponse{Type: "about:blank", Title: "Not Found", Status: 404,
+					Detail: "task not found", Instance: target}
+			},
+		},
+		{
+			name:   "malformed id",
+			owner:  ownerA,
+			target: func(taskResponse) string { return "/tasks/not-an-id" },
+			want: func(target string) problemResponse {
+				return problemResponse{Type: "about:blank", Title: "Bad Request", Status: 400,
+					Detail: "invalid task id", Instance: target}
+			},
+		},
+		{
+			name:   "missing owner header",
+			owner:  "",
+			target: func(c taskResponse) string { return "/tasks/" + c.ID },
+			want: func(target string) problemResponse {
+				return problemResponse{Type: "about:blank", Title: "Unauthorized", Status: 401,
+					Detail: "a valid X-Owner-ID header is required", Instance: target}
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h := newTestHandler(t)
+			created := createTask(t, h, ownerA, "Mine")
+			target := tt.target(created)
+
+			rec := do(t, h, http.MethodGet, target, tt.owner, "")
+
+			assertProblem(t, rec, tt.want(target))
+		})
+	}
+}
+
+func TestTaskHandler_List_Scenarios_ReturnsOwnersTasksInOrder(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		setup func(t *testing.T, h http.Handler) []taskResponse
+		owner string
+	}{
+		{
+			name:  "no tasks",
+			setup: func(*testing.T, http.Handler) []taskResponse { return []taskResponse{} },
+			owner: ownerA,
+		},
+		{
+			name: "several tasks in creation order",
+			setup: func(t *testing.T, h http.Handler) []taskResponse {
+				return []taskResponse{
+					createTask(t, h, ownerA, "first"),
+					createTask(t, h, ownerA, "second"),
+				}
+			},
+			owner: ownerA,
+		},
+		{
+			name: "another owner's tasks are excluded",
+			setup: func(t *testing.T, h http.Handler) []taskResponse {
+				createTask(t, h, ownerB, "not yours")
+				return []taskResponse{createTask(t, h, ownerA, "yours")}
+			},
+			owner: ownerA,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h := newTestHandler(t)
+			want := tt.setup(t, h)
+
+			rec := do(t, h, http.MethodGet, "/tasks", tt.owner, "")
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200; body = %s", rec.Code, rec.Body)
+			}
+			var got []taskResponse
+			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+				t.Fatalf("decoding body %q: %v", rec.Body.String(), err)
+			}
+			if got == nil || !slices.Equal(got, want) {
+				t.Errorf("body = %s, want %+v", rec.Body, want)
+			}
+		})
+	}
+}
+
+func TestTaskHandler_List_NoTasks_ReturnsEmptyArrayNotNull(t *testing.T) {
+	t.Parallel()
+	h := newTestHandler(t)
+
+	rec := do(t, h, http.MethodGet, "/tasks", ownerA, "")
+
+	if got := strings.TrimSpace(rec.Body.String()); got != "[]" {
+		t.Errorf("body = %q, want []", got)
+	}
+}
+
+func newTestHandlerWithClock(t *testing.T, now func() time.Time) http.Handler {
+	t.Helper()
+
+	h, err := taskhttp.NewTaskHandler(in_memory.NewTaskRepository(), now)
+	if err != nil {
+		t.Fatalf("NewTaskHandler() error = %v", err)
+	}
+
+	return h.Routes()
+}
+
+func TestTaskHandler_Transition_Scenarios_ReturnsUpdatedTask(t *testing.T) {
+	t.Parallel()
+	later := fixedNow.Add(time.Hour)
+
+	tests := []struct {
+		name          string
+		completeFirst bool
+		action        string
+		wantStatus    string
+		wantUpdatedAt string
+	}{
+		{"complete an open task", false, "complete", "done", "2026-01-02T04:04:05Z"},
+		{"complete a done task again", true, "complete", "done", "2026-01-02T03:04:05Z"},
+		{"reopen a done task", true, "reopen", "open", "2026-01-02T04:04:05Z"},
+		{"reopen an open task", false, "reopen", "open", "2026-01-02T03:04:05Z"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			now := fixedNow
+			h := newTestHandlerWithClock(t, func() time.Time { return now })
+			created := createTask(t, h, ownerA, "Move me")
+			if tt.completeFirst {
+				do(t, h, http.MethodPost, "/tasks/"+created.ID+"/complete", ownerA, "")
+			}
+			now = later
+
+			rec := do(t, h, http.MethodPost, "/tasks/"+created.ID+"/"+tt.action, ownerA, "")
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200; body = %s", rec.Code, rec.Body)
+			}
+			want := created
+			want.Status = tt.wantStatus
+			want.UpdatedAt = tt.wantUpdatedAt
+			if got := decodeTask(t, rec); got != want {
+				t.Errorf("body = %+v, want %+v", got, want)
+			}
+			if stored := decodeTask(t, do(t, h, http.MethodGet, "/tasks/"+created.ID, ownerA, "")); stored != want {
+				t.Errorf("stored task = %+v, want %+v", stored, want)
+			}
+		})
+	}
+}
+
+func TestTaskHandler_Transition_Failure_ReturnsProblem(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		owner      string
+		idOverride string
+		wantStatus int
+		wantDetail string
+	}{
+		{"missing task", ownerA, missingTaskID, 404, "task not found"},
+		{"another owner's task", ownerB, "", 404, "task not found"},
+		{"malformed id", ownerA, "not-an-id", 400, "invalid task id"},
+		{"missing owner header", "", "", 401, "a valid X-Owner-ID header is required"},
+	}
+
+	for _, action := range []string{"complete", "reopen"} {
+		for _, tt := range tests {
+			t.Run(action+"/"+tt.name, func(t *testing.T) {
+				t.Parallel()
+				h := newTestHandler(t)
+				id := createTask(t, h, ownerA, "Mine").ID
+				if tt.idOverride != "" {
+					id = tt.idOverride
+				}
+				target := "/tasks/" + id + "/" + action
+
+				rec := do(t, h, http.MethodPost, target, tt.owner, "")
+
+				assertProblem(t, rec, problemResponse{
+					Type: "about:blank", Title: http.StatusText(tt.wantStatus), Status: tt.wantStatus,
+					Detail: tt.wantDetail, Instance: target,
+				})
+			})
+		}
+	}
+}
+
+func TestTaskHandler_Delete_ExistingTask_ReturnsNoContentAndRemovesTask(t *testing.T) {
+	t.Parallel()
+	h := newTestHandler(t)
+	created := createTask(t, h, ownerA, "Delete me")
+
+	rec := do(t, h, http.MethodDelete, "/tasks/"+created.ID, ownerA, "")
+
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, want 204; body = %s", rec.Code, rec.Body)
+	}
+	if rec.Body.Len() != 0 {
+		t.Errorf("body = %q, want empty", rec.Body)
+	}
+	if got := rec.Header().Get("Content-Type"); got != "" {
+		t.Errorf("Content-Type = %q, want none", got)
+	}
+	if after := do(t, h, http.MethodGet, "/tasks/"+created.ID, ownerA, ""); after.Code != http.StatusNotFound {
+		t.Errorf("GET after delete: status = %d, want 404", after.Code)
+	}
+}
+
+func TestTaskHandler_Delete_Failure_ReturnsProblem(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		owner      string
+		idOverride string
+		wantStatus int
+		wantDetail string
+	}{
+		{"missing task", ownerA, missingTaskID, 404, "task not found"},
+		{"another owner's task", ownerB, "", 404, "task not found"},
+		{"malformed id", ownerA, "not-an-id", 400, "invalid task id"},
+		{"missing owner header", "", "", 401, "a valid X-Owner-ID header is required"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h := newTestHandler(t)
+			id := createTask(t, h, ownerA, "Mine").ID
+			if tt.idOverride != "" {
+				id = tt.idOverride
+			}
+			target := "/tasks/" + id
+
+			rec := do(t, h, http.MethodDelete, target, tt.owner, "")
+
+			assertProblem(t, rec, problemResponse{
+				Type: "about:blank", Title: http.StatusText(tt.wantStatus), Status: tt.wantStatus,
+				Detail: tt.wantDetail, Instance: target,
+			})
+		})
+	}
+}
+
+func TestTaskHandler_AnyResponse_SetsSecurityAndCacheHeaders(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		method string
+		target string
+		owner  string
+		body   string
+	}{
+		{"created", http.MethodPost, "/tasks", ownerA, `{"title":"x"}`},
+		{"listed", http.MethodGet, "/tasks", ownerA, ""},
+		{"problem", http.MethodGet, "/tasks/" + missingTaskID, ownerA, ""},
+		{"unknown route", http.MethodGet, "/nope", ownerA, ""},
+		{"wrong method", http.MethodPut, "/tasks", ownerA, ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h := newTestHandler(t)
+
+			rec := do(t, h, tt.method, tt.target, tt.owner, tt.body)
+
+			if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+				t.Errorf("Cache-Control = %q, want no-store", got)
+			}
+			if got := rec.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+				t.Errorf("X-Content-Type-Options = %q, want nosniff", got)
+			}
+		})
+	}
+}
+
+type failingAddRepository struct {
+	domain.TaskRepository
+	err error
+}
+
+func (r failingAddRepository) Add(context.Context, *domain.Task) error { return r.err }
+
+func TestTaskHandler_Create_UnexpectedFailure_ReturnsGeneric500WithoutLeaking(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		err  error
+	}{
+		{"unknown error", errors.New("secret connection string")},
+		{"duplicate id", domain.ErrDuplicateTask},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			repo := failingAddRepository{TaskRepository: in_memory.NewTaskRepository(), err: tt.err}
+			h, err := taskhttp.NewTaskHandler(repo, func() time.Time { return fixedNow })
+			if err != nil {
+				t.Fatalf("NewTaskHandler() error = %v", err)
+			}
+
+			rec := do(t, h.Routes(), http.MethodPost, "/tasks", ownerA, `{"title":"x"}`)
+
+			assertProblem(t, rec, problemResponse{
+				Type: "about:blank", Title: "Internal Server Error", Status: 500,
+				Detail: "an unexpected error occurred", Instance: "/tasks",
+			})
+			if strings.Contains(rec.Body.String(), tt.err.Error()) {
+				t.Errorf("body %q leaks the underlying error", rec.Body)
+			}
+		})
+	}
+}
+
+func TestNewTaskHandler_MissingDependency_ReturnsError(t *testing.T) {
+	t.Parallel()
+	clock := func() time.Time { return fixedNow }
+
+	tests := []struct {
+		name  string
+		repo  domain.TaskRepository
+		clock func() time.Time
+		want  error
+	}{
+		{"nil repository", nil, clock, taskhttp.ErrRepositoryRequired},
+		{"nil clock", in_memory.NewTaskRepository(), nil, taskhttp.ErrClockRequired},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := taskhttp.NewTaskHandler(tt.repo, tt.clock)
+
+			if !errors.Is(err, tt.want) {
+				t.Errorf("error = %v, want %v", err, tt.want)
+			}
+		})
+	}
+}
+
+type timingOutBody struct{}
+
+func (timingOutBody) Read([]byte) (int, error) { return 0, os.ErrDeadlineExceeded }
+
+var _ io.Reader = timingOutBody{}
+
+func TestTaskHandler_Create_BodyReadTimesOut_ReturnsRequestTimeoutProblem(t *testing.T) {
+	t.Parallel()
+	h := newTestHandler(t)
+	req := httptest.NewRequest(http.MethodPost, "/tasks", timingOutBody{})
+	req.Header.Set("X-Owner-ID", ownerA)
+	rec := httptest.NewRecorder()
+
+	h.ServeHTTP(rec, req)
+
+	assertProblem(t, rec, problemResponse{
+		Type: "about:blank", Title: "Request Timeout", Status: 408,
+		Detail: "timed out reading the request body", Instance: "/tasks",
+	})
+}
+
+func TestTaskHandler_Create_BodyOverLimit_ReturnsPayloadTooLargeProblem(t *testing.T) {
+	t.Parallel()
+	h := newTestHandler(t)
+	body := `{"title":"` + strings.Repeat("a", 5000) + `"}`
+
+	rec := do(t, h, http.MethodPost, "/tasks", ownerA, body)
+
+	assertProblem(t, rec, problemResponse{
+		Type: "about:blank", Title: "Request Entity Too Large", Status: 413,
+		Detail: "request body is too large", Instance: "/tasks",
+	})
+}

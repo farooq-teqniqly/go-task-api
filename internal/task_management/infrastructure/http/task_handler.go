@@ -1,1 +1,193 @@
+// Package http holds the task-management context's HTTP handlers and their request and
+// response types.
 package http
+
+import (
+	"errors"
+	nethttp "net/http"
+	"time"
+
+	"github.com/farooq-teqniqly/go-task-api/internal/task_management/domain"
+)
+
+const ownerHeader = "X-Owner-ID"
+
+var (
+	// ErrRepositoryRequired is returned by NewTaskHandler when the repository is nil.
+	ErrRepositoryRequired = errors.New("task repository is required")
+	// ErrClockRequired is returned by NewTaskHandler when the clock function is nil.
+	ErrClockRequired = errors.New("clock is required")
+)
+
+// TaskHandler serves the task endpoints. It loads, acts on and saves tasks directly
+// through its repository; there is no service layer.
+type TaskHandler struct {
+	repo domain.TaskRepository
+	now  func() time.Time
+}
+
+// NewTaskHandler returns a handler that stores tasks in repo and reads the current time
+// from now. It returns ErrRepositoryRequired if repo is nil and ErrClockRequired if now
+// is nil.
+func NewTaskHandler(repo domain.TaskRepository, now func() time.Time) (*TaskHandler, error) {
+	if repo == nil {
+		return nil, ErrRepositoryRequired
+	}
+	if now == nil {
+		return nil, ErrClockRequired
+	}
+
+	return &TaskHandler{repo: repo, now: now}, nil
+}
+
+// Routes returns the handler's routes as a single http.Handler. Every response, including
+// the mux's own 404 and 405, is marked uncacheable and not sniffable: tasks are per owner
+// and mutable, so no cache may keep them.
+func (h *TaskHandler) Routes() nethttp.Handler {
+	mux := nethttp.NewServeMux()
+	mux.HandleFunc("POST /tasks", h.create)
+	mux.HandleFunc("GET /tasks", h.list)
+	mux.HandleFunc("GET /tasks/{id}", h.get)
+	mux.HandleFunc("DELETE /tasks/{id}", h.delete)
+	mux.HandleFunc("POST /tasks/{id}/complete", h.transition((*domain.Task).Complete))
+	mux.HandleFunc("POST /tasks/{id}/reopen", h.transition((*domain.Task).Reopen))
+
+	return withSafeHeaders(mux)
+}
+
+// create serves POST /tasks. It returns 201 with the new task and a Location header, 400 if
+// the body or title is invalid, and 401 if the owner header is missing or malformed.
+func (h *TaskHandler) create(w nethttp.ResponseWriter, r *nethttp.Request) {
+	owner, err := ownerFrom(r)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+
+	var req createTaskRequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		fail(w, r, err)
+		return
+	}
+
+	title, err := domain.NewTitle(req.Title)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+
+	task, err := domain.NewTask(title, owner, h.now())
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+
+	if err := h.repo.Add(r.Context(), task); err != nil {
+		fail(w, r, err)
+		return
+	}
+
+	w.Header().Set("Location", "/tasks/"+task.ID().String())
+	writeJSON(w, nethttp.StatusCreated, toTaskResponse(task))
+}
+
+// get serves GET /tasks/{id}. It returns 200 with the task, 400 if the id is malformed, 401
+// if the owner header is missing or malformed, and 404 if the owner has no such task.
+func (h *TaskHandler) get(w nethttp.ResponseWriter, r *nethttp.Request) {
+	owner, id, err := ownerAndTaskID(r)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+
+	task, err := h.repo.GetByID(r.Context(), owner, id)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+
+	writeJSON(w, nethttp.StatusOK, toTaskResponse(task))
+}
+
+// list serves GET /tasks. It returns 200 with the owner's tasks in creation order, or an
+// empty array if there are none, and 401 if the owner header is missing or malformed.
+func (h *TaskHandler) list(w nethttp.ResponseWriter, r *nethttp.Request) {
+	owner, err := ownerFrom(r)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+
+	tasks, err := h.repo.List(r.Context(), owner)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+
+	writeJSON(w, nethttp.StatusOK, toTaskResponses(tasks))
+}
+
+func ownerFrom(r *nethttp.Request) (domain.OwnerID, error) {
+	return domain.ParseOwnerID(r.Header.Get(ownerHeader))
+}
+
+func ownerAndTaskID(r *nethttp.Request) (domain.OwnerID, domain.TaskID, error) {
+	owner, err := ownerFrom(r)
+	if err != nil {
+		return domain.OwnerID{}, domain.TaskID{}, err
+	}
+
+	id, err := domain.ParseTaskID(r.PathValue("id"))
+	if err != nil {
+		return domain.OwnerID{}, domain.TaskID{}, err
+	}
+
+	return owner, id, nil
+}
+
+// transition returns the handler for POST /tasks/{id}/complete or /reopen, depending on
+// act. It loads the owner's task, applies act at the current time and saves it. Both
+// transitions are idempotent, so it returns 200 with the task even when nothing changed,
+// 400 if the id is malformed, 401 if the owner header is missing or malformed, and 404 if
+// the owner has no such task.
+func (h *TaskHandler) transition(act func(*domain.Task, time.Time)) nethttp.HandlerFunc {
+	return func(w nethttp.ResponseWriter, r *nethttp.Request) {
+		owner, id, err := ownerAndTaskID(r)
+		if err != nil {
+			fail(w, r, err)
+			return
+		}
+
+		task, err := h.repo.GetByID(r.Context(), owner, id)
+		if err != nil {
+			fail(w, r, err)
+			return
+		}
+
+		act(task, h.now())
+
+		if err := h.repo.Save(r.Context(), task); err != nil {
+			fail(w, r, err)
+			return
+		}
+
+		writeJSON(w, nethttp.StatusOK, toTaskResponse(task))
+	}
+}
+
+// delete serves DELETE /tasks/{id}. It returns 204 with no body, 400 if the id is malformed,
+// 401 if the owner header is missing or malformed, and 404 if the owner has no such task.
+func (h *TaskHandler) delete(w nethttp.ResponseWriter, r *nethttp.Request) {
+	owner, id, err := ownerAndTaskID(r)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+
+	if err := h.repo.Delete(r.Context(), owner, id); err != nil {
+		fail(w, r, err)
+		return
+	}
+
+	w.WriteHeader(nethttp.StatusNoContent)
+}

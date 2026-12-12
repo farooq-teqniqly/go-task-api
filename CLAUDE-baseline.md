@@ -86,6 +86,11 @@ Version-controlled in `.githooks/`, activated via `core.hooksPath`.
 - Every exported identifier has a doc comment that starts with its name and is a complete
   sentence ending with a period. Describe behavior or contract, not the identifier.
 - Each package has a package comment (`// Package task ...`) in one file.
+- **Exception to "comment only the non-obvious": HTTP handler methods get a doc comment
+  even when unexported.** It starts with the method name and states the route it serves,
+  the success status, and the error statuses a client can see. The route is registered in
+  one place and the error mapping lives in another, so the method is the only spot that
+  shows a handler's whole contract. Other unexported identifiers still follow the rule above.
 
 ## Testing
 
