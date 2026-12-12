@@ -262,14 +262,26 @@ func TestOpenAPI_Responses_AreFullyDescribed(t *testing.T) {
 	}
 
 	for _, name := range components {
-		schema := doc.Components.Schemas[name].Value
+		component := doc.Components.Schemas[name]
+		if component == nil {
+			t.Fatalf("schema %s is not defined", name)
+		}
+		schema := component.Value
 		properties := slices.Sorted(maps.Keys(schema.Properties))
 		if required := slices.Sorted(slices.Values(schema.Required)); !slices.Equal(required, properties) {
 			t.Errorf("%s required = %v, want every property %v", name, required, properties)
 		}
 	}
 
-	location := doc.Paths.Value("/tasks").Post.Responses.Status(http.StatusCreated).Value.Headers["Location"]
+	tasks := doc.Paths.Value("/tasks")
+	if tasks == nil || tasks.Post == nil {
+		t.Fatal("POST /tasks is not documented")
+	}
+	created := tasks.Post.Responses.Status(http.StatusCreated)
+	if created == nil {
+		t.Fatal("POST /tasks: 201 is not documented")
+	}
+	location := created.Value.Headers["Location"]
 	if location == nil || !location.Value.Required {
 		t.Error("POST /tasks: 201 does not require a Location header")
 	}
