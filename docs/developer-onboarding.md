@@ -183,7 +183,9 @@ Work test first, so the contract check covers the new route from the start:
    `newTestHandler`, `newTestHandlerWithClock`, or `newRoutes`; a test that calls
    `h.Routes()` directly skips validation. Run the tests and see them fail.
 4. Register the route, write the handler, and run the tests again.
-5. Add a request to the [Bruno collection](#end-to-end-tests-with-bruno) and run it.
+5. Add a request to the [Bruno collection](#end-to-end-tests-with-bruno) and run it. When a
+   route, DTO, or status changes later, update the matching request too: nothing runs the
+   collection for you.
 
 The check cannot see everything:
 
