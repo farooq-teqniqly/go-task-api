@@ -240,25 +240,28 @@ func TestContractChecked_ResponseOutsideTheSpec_ReportsFailure(t *testing.T) {
 }
 
 // A response only has to fit what the document says, so a document that says less always
-// passes. This pins what the responses cannot: each body has a schema, no field of a
-// response schema is optional, and a created task comes with its Location.
+// passes. This pins what the responses cannot: each body, or each item of a list body, is
+// one of the response components, no field of those is optional, and a created task comes
+// with its Location.
 func TestOpenAPI_Responses_AreFullyDescribed(t *testing.T) {
 	t.Parallel()
 	doc := mustLoadContract(t).doc
+	components := []string{"Task", "Problem"}
 
 	for path, item := range doc.Paths.Map() {
 		for method, operation := range item.Operations() {
 			for status, response := range operation.Responses.Map() {
 				for mediaType, content := range response.Value.Content {
-					if content.Schema == nil {
-						t.Errorf("%s %s: %s %s has no schema", method, path, status, mediaType)
+					if !usesComponent(content.Schema, components) {
+						t.Errorf("%s %s: %s %s body is not described by one of %v",
+							method, path, status, mediaType, components)
 					}
 				}
 			}
 		}
 	}
 
-	for _, name := range []string{"Task", "Problem"} {
+	for _, name := range components {
 		schema := doc.Components.Schemas[name].Value
 		properties := slices.Sorted(maps.Keys(schema.Properties))
 		if required := slices.Sorted(slices.Values(schema.Required)); !slices.Equal(required, properties) {
@@ -270,6 +273,21 @@ func TestOpenAPI_Responses_AreFullyDescribed(t *testing.T) {
 	if location == nil || !location.Value.Required {
 		t.Error("POST /tasks: 201 does not require a Location header")
 	}
+}
+
+// usesComponent reports whether schema, or its item schema for a list, is a reference to
+// one of the named components. An inline schema could say less than the component and the
+// responses would still fit it.
+func usesComponent(schema *openapi3.SchemaRef, names []string) bool {
+	if schema != nil && schema.Ref == "" && schema.Value.Items != nil {
+		schema = schema.Value.Items
+	}
+	if schema == nil {
+		return false
+	}
+	name, found := strings.CutPrefix(schema.Ref, "#/components/schemas/")
+
+	return found && slices.Contains(names, name)
 }
 
 // Only accepted requests are validated, and the handler tests send canonical ids, so they
