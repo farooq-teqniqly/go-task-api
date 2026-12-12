@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -130,5 +132,99 @@ func TestListenAddr_Environment_ReturnsHostAndPort(t *testing.T) {
 				t.Errorf("listenAddr() = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestNewServer_Handler_SetsTimeouts(t *testing.T) {
+	t.Parallel()
+
+	srv := newServer(http.NotFoundHandler())
+
+	tests := []struct {
+		name string
+		got  time.Duration
+		want time.Duration
+	}{
+		{"read header", srv.ReadHeaderTimeout, 2 * time.Second},
+		{"read", srv.ReadTimeout, 5 * time.Second},
+		{"write", srv.WriteTimeout, 10 * time.Second},
+		{"idle", srv.IdleTimeout, 30 * time.Second},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			if tt.got != tt.want {
+				t.Errorf("timeout = %v, want %v", tt.got, tt.want)
+			}
+		})
+	}
+}
+
+// waitUntilRefused returns once addr no longer accepts connections.
+func waitUntilRefused(t *testing.T, addr string) {
+	t.Helper()
+
+	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		conn, err := net.Dial("tcp", addr)
+		if err != nil {
+			return
+		}
+		conn.Close()
+	}
+	t.Fatalf("%s still accepts connections", addr)
+}
+
+func TestRun_CancelledWithRequestInFlight_LetsItFinish(t *testing.T) {
+	t.Parallel()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	done := make(chan error, 1)
+	go func() { done <- run(ctx, ln, testNow) }()
+	conn, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	if err := conn.SetDeadline(time.Now().Add(4 * time.Second)); err != nil {
+		t.Fatalf("setting deadline: %v", err)
+	}
+	const body = `{"title":"in flight"}`
+	fmt.Fprintf(conn, "POST /tasks HTTP/1.1\r\nHost: api\r\nX-Owner-ID: %s\r\nContent-Length: %d\r\n"+
+		"Expect: 100-continue\r\n\r\n", testOwner, len(body))
+	reader := bufio.NewReader(conn)
+	// The server sends 100 Continue when the handler starts reading the body, so the request
+	// is known to be in flight.
+	interim, err := http.ReadResponse(reader, nil)
+	if err != nil || interim.StatusCode != http.StatusContinue {
+		t.Fatalf("interim response = %v, %v; want 100 Continue", interim, err)
+	}
+
+	cancel()
+	waitUntilRefused(t, ln.Addr().String())
+	if _, err := io.WriteString(conn, body); err != nil {
+		t.Fatalf("sending body: %v", err)
+	}
+
+	resp, err := http.ReadResponse(reader, nil)
+	if err != nil {
+		t.Fatalf("reading response: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		t.Errorf("status = %d, want 201", resp.StatusCode)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("run() error = %v, want nil", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("run() did not return")
 	}
 }

@@ -87,6 +87,18 @@ func newHandler(now func() time.Time) (http.Handler, error) {
 	return tasks.Routes(), nil
 }
 
+// newServer returns the HTTP server for handler. A zero http.Server has no timeouts, unlike
+// Kestrel, so a slow client could hold a connection open indefinitely without these.
+func newServer(handler http.Handler) *http.Server {
+	return &http.Server{
+		Handler:           handler,
+		ReadHeaderTimeout: readHeaderTimeout,
+		ReadTimeout:       readTimeout,
+		WriteTimeout:      writeTimeout,
+		IdleTimeout:       idleTimeout,
+	}
+}
+
 // run builds the handler and serves requests on ln until ctx is cancelled, then shuts
 // down gracefully: the server stops accepting connections and lets in-flight requests
 // finish for up to shutdownTimeout. It returns nil after a clean shutdown and an error if
@@ -98,13 +110,7 @@ func run(ctx context.Context, ln net.Listener, now func() time.Time) error {
 		return err
 	}
 
-	srv := &http.Server{
-		Handler:           handler,
-		ReadHeaderTimeout: readHeaderTimeout,
-		ReadTimeout:       readTimeout,
-		WriteTimeout:      writeTimeout,
-		IdleTimeout:       idleTimeout,
-	}
+	srv := newServer(handler)
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- srv.Serve(ln) }()
 

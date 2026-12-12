@@ -18,6 +18,7 @@ until you see the whole path.
 | `serve` | Opens the listener and arranges for Ctrl+C to cancel a context | Not unit-tested; checked by hand |
 | `listenAddr` | Builds the listen address from `BIND_HOST` and `PORT` | `TestListenAddr_...` |
 | `run` | Builds the handler, serves until the context is cancelled, then shuts down | `TestRun_...` |
+| `newServer` | Sets the server's timeouts | `TestNewServer_...` |
 | `newHandler` | Wires the repository, handler and routes (the composition root) | `TestNewHandler_...` |
 
 ```mermaid
