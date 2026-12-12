@@ -1,0 +1,280 @@
+openapi: 3.0.3
+info:
+  title: go-task-api
+  version: 0.1.0
+  description: |
+    Task management. Every task belongs to one owner, named by the `X-Owner-ID` request
+    header. There is no authentication yet, and a missing or malformed header gets a 401
+    without a `WWW-Authenticate` challenge.
+
+    Errors from the routes below are RFC 9457 `application/problem+json` objects. Some
+    responses are not listed per operation:
+
+    - An unknown path gets a 404, and an unsupported method a 405, as `text/plain` from the
+      router.
+    - A `GET` route also answers `HEAD`, with the same status and headers and no body, and
+      the router's `Allow` header lists it.
+    - A path that is not in canonical form, such as `//tasks`, gets a 307 to the canonical
+      one. Only `GET` and `HEAD` get it as `text/html`, and only `GET` with a body.
+    - A server listening on a loopback address answers a request whose `Host` header is not
+      `localhost` or a loopback IP with a `text/plain` 421.
+    - A request the client has cancelled is answered 503, which no one is left to read.
+
+    Every response from a route or the router is sent with `Cache-Control: no-store` and
+    `X-Content-Type-Options: nosniff`.
+servers:
+  - url: http://localhost:8080
+paths:
+  /tasks:
+    parameters:
+      - $ref: "#/components/parameters/OwnerID"
+    post:
+      operationId: createTask
+      summary: Create a task
+      requestBody:
+        required: true
+        description: |
+          A single JSON object of valid UTF-8, at most 4096 bytes. The server reads it as
+          JSON whatever the `Content-Type` header says. The server matches the field name
+          ignoring case, so `Title` is accepted too, and of several strings the last wins.
+          Send one `title`, the only name the schema declares.
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateTaskRequest"
+      responses:
+        "201":
+          description: The new, open task.
+          headers:
+            Location:
+              required: true
+              description: Path of the new task.
+              schema:
+                type: string
+                pattern: "^/tasks/TASK-[0-9A-HJKMNP-TV-Z]{10}$"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Task"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "413":
+          $ref: "#/components/responses/ContentTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+    get:
+      operationId: listTasks
+      summary: List the owner's tasks
+      responses:
+        "200":
+          description: The owner's tasks in creation order, possibly none.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Task"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+  /tasks/{id}:
+    parameters:
+      - $ref: "#/components/parameters/OwnerID"
+      - $ref: "#/components/parameters/TaskID"
+    get:
+      operationId: getTask
+      summary: Get a task
+      responses:
+        "200":
+          $ref: "#/components/responses/Task"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+    delete:
+      operationId: deleteTask
+      summary: Delete a task
+      responses:
+        "204":
+          description: The task was deleted. There is no body.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+  /tasks/{id}/complete:
+    parameters:
+      - $ref: "#/components/parameters/OwnerID"
+      - $ref: "#/components/parameters/TaskID"
+    post:
+      operationId: completeTask
+      summary: Mark a task done
+      description: Idempotent. Completing a done task changes nothing, including `updated_at`.
+      responses:
+        "200":
+          $ref: "#/components/responses/Task"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+  /tasks/{id}/reopen:
+    parameters:
+      - $ref: "#/components/parameters/OwnerID"
+      - $ref: "#/components/parameters/TaskID"
+    post:
+      operationId: reopenTask
+      summary: Mark a task open again
+      description: Idempotent. Reopening an open task changes nothing, including `updated_at`.
+      responses:
+        "200":
+          $ref: "#/components/responses/Task"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+components:
+  parameters:
+    OwnerID:
+      name: X-Owner-ID
+      in: header
+      required: true
+      description: |
+        The owner of the tasks, for example `USER-7K2QXM9PZT`. Case is ignored, and in the
+        part after the dash `O` reads as `0` and `I` or `L` as `1`.
+      schema:
+        type: string
+        pattern: "^[Uu][Ss][Ee][Rr]-[0-9A-TV-Za-tv-z]{10}$"
+    TaskID:
+      name: id
+      in: path
+      required: true
+      description: |
+        The task's id, for example `TASK-7K2QXM9PZT`. Case is ignored, and in the part
+        after the dash `O` reads as `0` and `I` or `L` as `1`.
+      schema:
+        type: string
+        pattern: "^[Tt][Aa][Ss][Kk]-[0-9A-TV-Za-tv-z]{10}$"
+  schemas:
+    CreateTaskRequest:
+      type: object
+      additionalProperties: false
+      required: [title]
+      properties:
+        title:
+          type: string
+          minLength: 1
+          description: |
+            Surrounding whitespace is trimmed. What remains must be 1 to 150 characters
+            (code points) with no control characters. No `maxLength` is declared because
+            the limit applies after trimming.
+    Task:
+      type: object
+      additionalProperties: false
+      required: [id, title, status, owner_id, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          pattern: "^TASK-[0-9A-HJKMNP-TV-Z]{10}$"
+        title:
+          type: string
+          minLength: 1
+          maxLength: 150
+        status:
+          type: string
+          enum: [open, done]
+        owner_id:
+          type: string
+          pattern: "^USER-[0-9A-HJKMNP-TV-Z]{10}$"
+        created_at:
+          $ref: "#/components/schemas/Timestamp"
+        updated_at:
+          $ref: "#/components/schemas/Timestamp"
+    Timestamp:
+      type: string
+      format: date-time
+      description: |
+        RFC 3339 in UTC with up to nine fractional-second digits (trailing zeros are
+        dropped), so compare timestamps as times, not as strings.
+    Problem:
+      type: object
+      description: RFC 9457 problem details.
+      additionalProperties: false
+      required: [type, title, status, detail, instance]
+      properties:
+        type:
+          type: string
+          enum: ["about:blank"]
+        title:
+          type: string
+          description: The HTTP status phrase.
+        status:
+          type: integer
+          description: The HTTP status code.
+        detail:
+          type: string
+        instance:
+          type: string
+          description: The request path, still percent-encoded.
+  responses:
+    Task:
+      description: The task.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Task"
+    BadRequest:
+      description: The task id, request body or title is invalid.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Unauthorized:
+      description: The `X-Owner-ID` header is missing or malformed.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    NotFound:
+      description: The owner has no task with this id.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    RequestTimeout:
+      description: The request body was not sent in time.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    ContentTooLarge:
+      description: The request body is too large.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    InternalServerError:
+      description: An unexpected failure. The body does not say what failed.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
