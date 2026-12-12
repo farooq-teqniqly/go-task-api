@@ -334,16 +334,22 @@ func TestOpenAPI_IDPatterns_AnyForm_AcceptWhatTheDomainParses(t *testing.T) {
 		{"letter U", func(p string) string { return p + "-7K2QXM9PZU" }, false},
 		{"body too short", func(p string) string { return p + "-7K2QXM9PZ" }, false},
 		{"body too long", func(p string) string { return p + "-7K2QXM9PZTT" }, false},
+		{"leading junk", func(p string) string { return "X" + p + "-7K2QXM9PZT" }, false},
 		{"no dash", func(p string) string { return p + "7K2QXM9PZT" }, false},
 		{"another prefix", func(string) string { return "NOPE-7K2QXM9PZT" }, false},
 	}
 
 	for _, id := range ids {
+		parameter := parameters[id.parameter]
+		if parameter == nil || parameter.Value.Schema == nil {
+			t.Fatalf("parameter %s is not defined with a schema", id.parameter)
+		}
+		pattern := regexp.MustCompile(parameter.Value.Schema.Value.Pattern)
+
 		for _, f := range forms {
 			t.Run(id.parameter+"/"+f.name, func(t *testing.T) {
 				t.Parallel()
 				value := f.form(id.prefix)
-				pattern := regexp.MustCompile(parameters[id.parameter].Value.Schema.Value.Pattern)
 
 				documented, parsed := pattern.MatchString(value), id.parse(value) == nil
 
