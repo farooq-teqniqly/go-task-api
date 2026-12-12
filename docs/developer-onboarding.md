@@ -235,7 +235,8 @@ manual dispatch.
 | Job | Does |
 |-----|------|
 | `changes` | Detects whether anything that can affect the build changed |
-| `build` | `gofmt -l`, `go vet`, `go build`, `go test` with the race detector and coverage, then SonarQube Cloud analysis, which waits for the quality gate |
+| `build` | `gofmt -l`, `go vet`, `go build`, `go test` with the race detector and coverage |
+| `analyze` | After `build` passes, sends the sources and coverage to SonarQube Cloud on a separate runner and waits for the quality gate |
 | `e2e` | Builds and starts the API, then runs the [Bruno collection](#end-to-end-tests-with-bruno) against it |
 | `workflow-lint` | `actionlint` on the workflows and `shellcheck` on `.githooks/` |
 
@@ -245,12 +246,19 @@ Notes:
   the `changes` job, such as docs-only PRs. That list repeats `code_pattern` in
   [`pre-push`](../.githooks/pre-push) and adds `bruno/` and the CI files, so change both
   together.
-- Pull requests from forks are tested but not analyzed, because they cannot read
-  `SONAR_TOKEN`. Every other run fails if the token is missing.
+- `analyze` runs for pull requests from this repository and for runs on `main`. Pull requests
+  from forks cannot read `SONAR_TOKEN`, and the SonarQube Cloud Free plan analyzes
+  [no branch but `main`](https://docs.sonarsource.com/sonarqube-cloud/analyzing-source-code/branch-analysis/branch-analysis),
+  so those and manual runs on other branches are tested only. When `analyze` runs and the
+  token is missing, it fails.
+- Analysis is a separate job so that no test or dependency code runs on the machine that
+  holds the token.
 - Results are in the
   [SonarQube Cloud project](https://sonarcloud.io/project/overview?id=farooq-teqniqly_go-task-api),
   configured by [`sonar-project.properties`](../sonar-project.properties). Analysis needs
   the `SONAR_TOKEN` repository secret, and Automatic Analysis turned off in the project.
+  Dependabot pull requests read the Dependabot secrets instead, so add `SONAR_TOKEN` there
+  too before enabling Dependabot.
 
 ## Commit messages
 

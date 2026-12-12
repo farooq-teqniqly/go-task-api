@@ -57,16 +57,10 @@ jobs:
     permissions:
       contents: read
 
-    env:
-      # A fork PR cannot read SONAR_TOKEN, so it is tested but not analyzed.
-      ANALYZE: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
-
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # SonarQube needs full history to attribute new code.
-          fetch-depth: 0
           persist-credentials: false
 
       - name: Setup Go
@@ -91,9 +85,47 @@ jobs:
       - name: Test with race detector and coverage
         run: go test -race -covermode=atomic -coverpkg=./... -coverprofile=coverage.out ./...
 
-      # The token is exposed only to the two steps that need it, never to the tests.
+      - name: Upload coverage
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage
+          path: coverage.out
+          if-no-files-found: error
+          # Lets a re-run of this job replace the earlier attempt's file.
+          overwrite: true
+
+  # Analysis runs on its own runner, which never executes the tested code, so a test or a
+  # dependency cannot change the runner or the scanner settings before the token is used.
+  # A fork PR cannot read SONAR_TOKEN, and the Free plan analyzes no branch but main, so
+  # both are tested but not analyzed.
+  analyze:
+    needs: build
+    if: ${{ !cancelled() && needs.build.result == 'success' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # SonarQube needs full history to attribute new code.
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Downloaded outside the workspace and only the report copied in, so nothing else in
+      # the artifact can replace a file the scanner reads.
+      - name: Download coverage
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: coverage
+          path: ${{ runner.temp }}/coverage
+
+      - name: Add coverage to the workspace
+        run: cp "$RUNNER_TEMP/coverage/coverage.out" coverage.out
+
       - name: Validate SONAR_TOKEN
-        if: env.ANALYZE == 'true'
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
         run: |
@@ -103,7 +135,6 @@ jobs:
           fi
 
       - name: SonarQube analysis
-        if: env.ANALYZE == 'true'
         uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
