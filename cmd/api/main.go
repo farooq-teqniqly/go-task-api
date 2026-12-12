@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/farooq-teqniqly/go-task-api/internal/openapi"
 	taskhttp "github.com/farooq-teqniqly/go-task-api/internal/task_management/infrastructure/http"
 	"github.com/farooq-teqniqly/go-task-api/internal/task_management/infrastructure/in_memory"
 )
@@ -77,15 +78,15 @@ func listenAddr(getenv func(string) string) string {
 
 // newHandler is the composition root, like service registration in Program.cs. It creates
 // the in-memory repository, passes it and the clock to the task handler, and returns the
-// handler's routes. It does the wiring and nothing else, so a test can build the same
-// object graph that production uses.
+// handler's routes plus the OpenAPI document. It does the wiring and nothing else, so a test
+// can build the same object graph that production uses.
 func newHandler(now func() time.Time) (http.Handler, error) {
 	tasks, err := taskhttp.NewTaskHandler(in_memory.NewTaskRepository(), now)
 	if err != nil {
 		return nil, fmt.Errorf("creating task handler: %w", err)
 	}
 
-	return tasks.Routes(), nil
+	return openapi.Mount(tasks.Routes()), nil
 }
 
 // newServer returns the HTTP server for handler. A zero http.Server has no timeouts, unlike

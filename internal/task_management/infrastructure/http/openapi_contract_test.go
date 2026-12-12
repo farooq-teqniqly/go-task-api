@@ -24,7 +24,7 @@ import (
 	"github.com/getkin/kin-openapi/routers/gorillamux"
 )
 
-const specPath = "../../../../docs/openapi.yaml"
+const specPath = "../../../openapi/openapi.yaml"
 
 type contract struct {
 	doc    *openapi3.T
@@ -39,8 +39,6 @@ var loadContract = sync.OnceValues(func() (contract, error) {
 	if err := doc.Validate(context.Background()); err != nil {
 		return contract{}, err
 	}
-	// The router would match the server's host too, which test requests do not carry.
-	doc.Servers = nil
 	router, err := gorillamux.NewRouter(doc)
 
 	return contract{doc: doc, router: router}, err
@@ -144,6 +142,7 @@ func isMuxRejection(rec *httptest.ResponseRecorder) bool {
 func TestOpenAPI_Operations_DocumentExactlyTheRoutesAndStatuses(t *testing.T) {
 	t.Parallel()
 	want := map[string][]string{
+		"GET /openapi.yaml":         {"200"},
 		"POST /tasks":               {"201", "400", "401", "408", "413", "500"},
 		"GET /tasks":                {"200", "401", "500"},
 		"GET /tasks/{id}":           {"200", "400", "401", "404", "500"},
@@ -250,6 +249,10 @@ func TestOpenAPI_Responses_AreFullyDescribed(t *testing.T) {
 	components := []string{"Task", "Problem"}
 
 	for path, item := range doc.Paths.Map() {
+		// The document itself is not task data; internal/openapi checks that response.
+		if path == "/openapi.yaml" {
+			continue
+		}
 		for method, operation := range item.Operations() {
 			for status, response := range operation.Responses.Map() {
 				for mediaType, content := range response.Value.Content {

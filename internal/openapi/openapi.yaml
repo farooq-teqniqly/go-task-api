@@ -23,8 +23,20 @@ info:
     Every response from a route or the router is sent with `Cache-Control: no-store` and
     `X-Content-Type-Options: nosniff`.
 servers:
-  - url: http://localhost:8080
+  - url: /
 paths:
+  /openapi.yaml:
+    get:
+      operationId: getOpenAPIDocument
+      summary: Get this document
+      description: Needs no `X-Owner-ID` header.
+      responses:
+        "200":
+          description: This OpenAPI document.
+          content:
+            application/yaml:
+              schema:
+                type: object
   /tasks:
     parameters:
       - $ref: "#/components/parameters/OwnerID"

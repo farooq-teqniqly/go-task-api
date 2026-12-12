@@ -20,7 +20,7 @@ until you see the whole path.
 | `run` | Builds the handler, serves until the context is cancelled, then shuts down | `TestRun_...` |
 | `guardHost` | On a loopback listener, rejects a foreign `Host` header | `TestGuardHost_...`, `TestRun_...` |
 | `newServer` | Sets the server's timeouts | `TestNewServer_...` |
-| `newHandler` | Wires the repository, handler and routes (the composition root) | `TestNewHandler_...` |
+| `newHandler` | Wires the repository, handler, routes and OpenAPI document (the composition root) | `TestNewHandler_...` |
 
 ```mermaid
 sequenceDiagram
@@ -36,7 +36,7 @@ sequenceDiagram
     serve->>serve: listenAddr (BIND_HOST, PORT), net.Listen
     serve->>run: run(ctx, listener, time.Now)
     run->>newHandler: newHandler(now)
-    Note over newHandler: NewTaskRepository (in memory)<br/>NewTaskHandler(repo, now)<br/>Routes(): ServeMux wrapped by withSafeHeaders
+    Note over newHandler: NewTaskRepository (in memory)<br/>NewTaskHandler(repo, now)<br/>Routes(): ServeMux wrapped by withSafeHeaders<br/>openapi.Mount wraps the routes
     newHandler-->>run: http.Handler
     Note over run: guardHost wraps it if the listener is on loopback
     run->>Server: go Serve(listener)
@@ -49,7 +49,9 @@ sequenceDiagram
 
 ## One request
 
-The example is `POST /tasks`. Every route has the same shape: parse the owner, parse the
+The example is `POST /tasks`. `openapi.Mount` sits between `guardHost` and the task routes: it
+answers `/openapi.yaml` itself and passes everything else on, so it is left out of the diagram.
+Every task route has the same shape: parse the owner, parse the
 input, call the domain, call the repository, write a response.
 
 ```mermaid
@@ -99,7 +101,8 @@ Things to notice:
   in `problemRules`. A request the client cancelled is logged at Info, not treated as a
   fault. Anything else is logged and returned as a generic 500.
 - **The mux's own 404 and 405 skip the problem format.** They are plain text, because the
-  mux answers them without calling a handler. Only `guardHost` and `withSafeHeaders` have run by then.
+  mux answers them without calling a handler. Only `guardHost`, `openapi.Mount`, and
+  `withSafeHeaders` have run by then.
 
 ## Where this differs from ASP.NET
 
@@ -108,6 +111,7 @@ Things to notice:
 | `newHandler` and `Routes` | `Program.cs`: service registration and `app.MapGet(...)` |
 | `ServeMux` | Endpoint routing |
 | `guardHost` | Host Filtering middleware (`AllowedHosts`), limited here to loopback listeners |
+| `openapi.Mount` | `app.MapOpenApi()`, except the document is written by hand and embedded in the binary |
 | `withSafeHeaders` | A middleware registered with `app.Use(...)`, written by hand as a function that wraps a handler |
 | `TaskHandler.create` and friends | Minimal API endpoint or controller action |
 | `fail` and `problemRules` | `UseExceptionHandler` plus `ProblemDetails`, except nothing throws, so every handler calls it explicitly |
