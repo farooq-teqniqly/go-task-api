@@ -29,6 +29,7 @@ jobs:
       # Only pull requests are filtered, through the GitHub API, so no checkout is needed. A
       # push to main runs everything: compared with the previous tip, a docs-only merge would
       # report success over an earlier run that failed.
+      #
       # Mirrors code_pattern in .githooks/pre-push, plus bruno/ and the files that
       # configure CI.
       - name: Detect build-relevant changes
