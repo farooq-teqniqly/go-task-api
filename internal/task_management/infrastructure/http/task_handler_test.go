@@ -44,12 +44,20 @@ type taskResponse struct {
 func newTestHandler(t *testing.T) http.Handler {
 	t.Helper()
 
-	h, err := taskhttp.NewTaskHandler(in_memory.NewTaskRepository(), func() time.Time { return fixedNow })
+	return newTestHandlerWithClock(t, func() time.Time { return fixedNow })
+}
+
+// newRoutes returns the routes of a handler over repo, with every response checked
+// against the OpenAPI document.
+func newRoutes(t *testing.T, repo domain.TaskRepository, now func() time.Time) http.Handler {
+	t.Helper()
+
+	h, err := taskhttp.NewTaskHandler(repo, now)
 	if err != nil {
 		t.Fatalf("NewTaskHandler() error = %v", err)
 	}
 
-	return h.Routes()
+	return contractChecked(t, h.Routes())
 }
 
 func do(t *testing.T, h http.Handler, method, target, owner, body string) *httptest.ResponseRecorder {
@@ -398,12 +406,7 @@ func TestTaskHandler_List_InvalidOwner_ReturnsProblem(t *testing.T) {
 func newTestHandlerWithClock(t *testing.T, now func() time.Time) http.Handler {
 	t.Helper()
 
-	h, err := taskhttp.NewTaskHandler(in_memory.NewTaskRepository(), now)
-	if err != nil {
-		t.Fatalf("NewTaskHandler() error = %v", err)
-	}
-
-	return h.Routes()
+	return newRoutes(t, in_memory.NewTaskRepository(), now)
 }
 
 func TestTaskHandler_Transition_Scenarios_ReturnsUpdatedTask(t *testing.T) {
@@ -617,11 +620,7 @@ func TestTaskHandler_Transition_NoOpOverlappingChange_KeepsTheChange(t *testing.
 			t.Parallel()
 			now := fixedNow
 			repo := &overlappingRepository{TaskRepository: in_memory.NewTaskRepository()}
-			taskHandler, err := taskhttp.NewTaskHandler(repo, func() time.Time { return now })
-			if err != nil {
-				t.Fatalf("NewTaskHandler() error = %v", err)
-			}
-			h := taskHandler.Routes()
+			h := newRoutes(t, repo, func() time.Time { return now })
 			target := "/tasks/" + createTask(t, h, ownerA, "Race me").ID
 			if tt.completeFirst {
 				do(t, h, http.MethodPost, target+"/complete", ownerA, "")
@@ -646,7 +645,7 @@ func TestTaskHandler_Transition_NoOpOverlappingChange_KeepsTheChange(t *testing.
 // the repository it wraps.
 type failingRepository struct {
 	domain.TaskRepository
-	addErr, listErr, saveErr error
+	addErr, getErr, listErr, saveErr, deleteErr error
 }
 
 func (r *failingRepository) Add(ctx context.Context, task *domain.Task) error {
@@ -654,6 +653,20 @@ func (r *failingRepository) Add(ctx context.Context, task *domain.Task) error {
 		return r.addErr
 	}
 	return r.TaskRepository.Add(ctx, task)
+}
+
+func (r *failingRepository) GetByID(ctx context.Context, owner domain.OwnerID, id domain.TaskID) (*domain.Task, error) {
+	if r.getErr != nil {
+		return nil, r.getErr
+	}
+	return r.TaskRepository.GetByID(ctx, owner, id)
+}
+
+func (r *failingRepository) Delete(ctx context.Context, owner domain.OwnerID, id domain.TaskID) error {
+	if r.deleteErr != nil {
+		return r.deleteErr
+	}
+	return r.TaskRepository.Delete(ctx, owner, id)
 }
 
 func (r *failingRepository) List(ctx context.Context, owner domain.OwnerID) ([]*domain.Task, error) {
@@ -695,6 +708,10 @@ func TestTaskHandler_UnexpectedFailure_ReturnsGeneric500WithoutLeaking(t *testin
 			method: http.MethodPost, leaked: domain.ErrCreatedAtRequired.Error()},
 		{name: "list fails", repo: failingRepository{listErr: failure},
 			method: http.MethodGet, leaked: secret},
+		{name: "get fails", repo: failingRepository{getErr: failure},
+			method: http.MethodGet, suffix: "/{id}", leaked: secret},
+		{name: "delete fails", repo: failingRepository{deleteErr: failure},
+			method: http.MethodDelete, suffix: "/{id}", leaked: secret},
 		{name: "save fails on complete", repo: failingRepository{saveErr: failure},
 			method: http.MethodPost, suffix: "/{id}/complete", leaked: secret},
 		{name: "save fails on reopen", repo: failingRepository{saveErr: failure},
@@ -712,13 +729,10 @@ func TestTaskHandler_UnexpectedFailure_ReturnsGeneric500WithoutLeaking(t *testin
 			}
 			repo := tt.repo
 			repo.TaskRepository = stored
-			h, err := taskhttp.NewTaskHandler(&repo, clock)
-			if err != nil {
-				t.Fatalf("NewTaskHandler() error = %v", err)
-			}
+			h := newRoutes(t, &repo, clock)
 			target := "/tasks" + strings.Replace(tt.suffix, "{id}", id, 1)
 
-			rec := do(t, h.Routes(), tt.method, target, ownerA, `{"title":"x"}`)
+			rec := do(t, h, tt.method, target, ownerA, `{"title":"x"}`)
 
 			assertProblem(t, rec, problemResponse{
 				Type: "about:blank", Title: "Internal Server Error", Status: 500,
@@ -735,11 +749,7 @@ func TestTaskHandler_UnexpectedFailure_ReturnsGeneric500WithoutLeaking(t *testin
 func seedTask(t *testing.T, repo domain.TaskRepository, completed bool) string {
 	t.Helper()
 
-	h, err := taskhttp.NewTaskHandler(repo, func() time.Time { return fixedNow })
-	if err != nil {
-		t.Fatalf("NewTaskHandler() error = %v", err)
-	}
-	routes := h.Routes()
+	routes := newRoutes(t, repo, func() time.Time { return fixedNow })
 	id := createTask(t, routes, ownerA, "Seeded").ID
 	if completed {
 		do(t, routes, http.MethodPost, "/tasks/"+id+"/complete", ownerA, "")
@@ -766,7 +776,12 @@ func TestTaskHandler_CancelledRequest_ReturnsServiceUnavailableWithoutErrorLog(t
 			previous := slog.Default()
 			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 			t.Cleanup(func() { slog.SetDefault(previous) })
-			h := newTestHandler(t)
+			// Unchecked: the client that would read this 503 is gone, so the spec omits it.
+			taskHandler, err := taskhttp.NewTaskHandler(in_memory.NewTaskRepository(), func() time.Time { return fixedNow })
+			if err != nil {
+				t.Fatalf("NewTaskHandler() error = %v", err)
+			}
+			h := taskHandler.Routes()
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel()
 			req := httptest.NewRequestWithContext(ctx, tt.method, "/tasks", tt.body)

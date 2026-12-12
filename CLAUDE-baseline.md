@@ -34,7 +34,7 @@ Version-controlled in `.githooks/`, activated via `core.hooksPath`.
   file skips it.
 - `pre-push`: `go build ./...` then `go test ./...` at the tip of each pushed ref, in a clean
   temporary worktree. A push whose commits touch no `.go`, `go.mod`, `go.sum`, `go.work`, or
-  `testdata/` file skips the run and says why.
+  `testdata/` file, or `docs/openapi.yaml`, skips the run and says why.
 - Do not skip hooks (`--no-verify`) unless explicitly asked.
 
 ## Code conventions

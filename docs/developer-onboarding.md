@@ -31,6 +31,7 @@ it, none of the checks below run locally.
 ## Project layout
 
 ```
+docs/openapi.yaml                hand-written OpenAPI description of the HTTP API
 cmd/api/                         composition root; the only place concrete types are wired
 internal/<context>/
   domain/                        entities, value objects, repository interfaces
@@ -76,6 +77,11 @@ digits (trailing zeros are dropped), so compare them as times, not as strings. S
 memory, so tasks are lost on restart. For how a request flows through the code, see the
 [request pipeline](request-pipeline.md).
 
+[`openapi.yaml`](openapi.yaml) describes the routes, their bodies, and their errors. It is
+written by hand, and the handler tests validate every request they accept and every response
+against it, so a change to a route, DTO, or status needs the matching spec edit. The mux's
+own 404 and 405 and the 503 for a cancelled request are not part of that check.
+
 ```sh
 curl -i -X POST localhost:8080/tasks -H "X-Owner-ID: USER-7K2QXM9PZT" -d '{"title":"try it"}'
 ```
@@ -115,6 +121,30 @@ Notes:
 The `pre-push` hook runs `go build ./...` and `go test ./...` for you; it does not run
 `-race` (see [Race detector fails in Git Bash](#race-detector-fails-in-git-bash)).
 
+## Adding an endpoint
+
+Work test first, so the contract check covers the new route from the start:
+
+1. Add the operation to [`openapi.yaml`](openapi.yaml): path, method, parameters, request
+   body, and every status. Reuse the shared `components`.
+2. Add it to the `want` table in
+   `TestOpenAPI_Operations_DocumentExactlyTheRoutesAndStatuses`
+   ([`openapi_contract_test.go`](../internal/task_management/infrastructure/http/openapi_contract_test.go)).
+3. Write handler tests for the success case and each error status. Build the handler with
+   `newTestHandler`, `newTestHandlerWithClock`, or `newRoutes`; a test that calls
+   `h.Routes()` directly skips validation. Run the tests and see them fail.
+4. Register the route, write the handler, and run the tests again.
+
+The check cannot see everything:
+
+- **A new route with no tests and no spec entry goes unnoticed.** `ServeMux` cannot list its
+  registered routes, so no test compares them with the spec.
+- A documented status that no test produces is never compared with a real response.
+
+The helper and the `want` table live in the `task_management` test package, and the table
+covers the whole spec file. Before adding another context's endpoints, move the helper to a
+shared test-support package and split or move the table.
+
 ## Git hooks
 
 Hooks live in `.githooks/` and are version controlled.
@@ -123,15 +153,15 @@ Hooks live in `.githooks/` and are version controlled.
 |------|------|------|
 | `commit-msg` | on every commit | Rejects subjects that are not Conventional Commits |
 | `pre-commit` | on every commit | Warns (never blocks) if the project's shape changes with no doc staged; if `.go` files are staged, `gofmt -w` on them (re-staged), then `go vet` on their packages |
-| `pre-push` | on push | `go build ./...` then `go test ./...` at the tip of each pushed ref, run in a clean temporary worktree (intermediate commits are not tested individually); skipped when the push has no `.go`, `go.mod`, `go.sum`, `go.work`, or `testdata/` changes |
+| `pre-push` | on push | `go build ./...` then `go test ./...` at the tip of each pushed ref, run in a clean temporary worktree (intermediate commits are not tested individually); skipped when the push has no `.go`, `go.mod`, `go.sum`, `go.work`, `testdata/`, or `docs/openapi.yaml` changes |
 
 Notes:
 
 - `gofmt` rewrites and re-stages files that have no unstaged changes. A partially staged file is
   only checked: if it is unformatted the commit fails, so run `gofmt -w` and re-stage the hunks you want.
 - `go vet` reads the working tree, not the index.
-- Tests that read non-Go inputs other than `testdata/` (e.g. `//go:embed` assets) are not
-  detected by the pre-push skip check.
+- Tests that read non-Go inputs other than `testdata/` and `docs/openapi.yaml` (e.g.
+  `//go:embed` assets) are not detected by the pre-push skip check.
 - Do not bypass with `--no-verify` unless there is a specific reason.
 - If a hook reports `go not found`, put Go on your `PATH` for the shell git uses.
 
