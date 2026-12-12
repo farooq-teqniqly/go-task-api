@@ -25,6 +25,8 @@ Contexts today: `task_management`, `user_management`. A context must not import 
 context's `domain` package directly; share identifiers as values or introduce an explicit
 anti-corruption seam.
 
+`internal/openapi/` is not a context: it holds the API's OpenAPI document and serves it.
+
 `internal/shared_kernel/` holds technical building blocks every context may import, never
 domain concepts. Keep it small: a type that belongs to one context lives in that context.
 
