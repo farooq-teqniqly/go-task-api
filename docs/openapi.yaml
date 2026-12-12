@@ -14,8 +14,8 @@ info:
       router.
     - A `GET` route also answers `HEAD`, with the same status and headers and no body, and
       the router's `Allow` header lists it.
-    - A path that is not in canonical form, such as `//tasks`, gets a `text/html` 307 to the
-      canonical one.
+    - A path that is not in canonical form, such as `//tasks`, gets a 307 to the canonical
+      one. Only `GET` and `HEAD` get it as `text/html`, and only `GET` with a body.
     - A server listening on a loopback address answers a request whose `Host` header is not
       `localhost` or a loopback IP with a `text/plain` 421.
     - A request the client has cancelled is answered 503, which no one is left to read.
@@ -36,8 +36,8 @@ paths:
         description: |
           A single JSON object of valid UTF-8, at most 4096 bytes. The server reads it as
           JSON whatever the `Content-Type` header says. The server matches the field name
-          ignoring case, so `Title` is accepted too, and of several the last wins. Send
-          `title`, the only name the schema declares.
+          ignoring case, so `Title` is accepted too, and of several strings the last wins.
+          Send one `title`, the only name the schema declares.
         content:
           application/json:
             schema:
