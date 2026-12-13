@@ -239,13 +239,12 @@ func TestContractChecked_ResponseOutsideTheSpec_ReportsFailure(t *testing.T) {
 	}
 }
 
-// A response only has to fit what the document says, so a document that says less always
-// passes. The next three tests pin what the responses cannot.
-
-// sharedResponseSchemas are the components that every response body must use.
+// sharedResponseSchemas are the components that every response body must use. A response
+// only has to fit what the document says, so a document that says less always passes; the
+// contract tests that read the document directly pin what the responses cannot.
 var sharedResponseSchemas = []string{"Task", "Problem"}
 
-func TestOpenAPI_Responses_AreFullyDescribed(t *testing.T) {
+func TestOpenAPI_ResponseBodies_UseSharedSchemas(t *testing.T) {
 	t.Parallel()
 	doc := mustLoadContract(t).doc
 
