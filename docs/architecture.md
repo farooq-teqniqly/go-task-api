@@ -23,6 +23,7 @@ the shape and the reasons rather than restating details that can drift.
 - [Characteristics](#characteristics)
 - [Decisions](#decisions)
 - [Principles](#principles)
+- [Tradeoffs](#tradeoffs)
 - [Gaps](#gaps)
 
 ## Structure
@@ -146,6 +147,41 @@ from one is fine with a reason, ideally written down where the departure happens
   the documented exception. See
   [`CLAUDE-domain-driven-design.md`](../CLAUDE-domain-driven-design.md).
 - **Test first.** Red-green-refactor, table-driven tests, behavior through the public API.
+
+## Tradeoffs
+
+The book's first law: everything in software architecture is a tradeoff, and an apparent
+free choice is one whose cost has not been found yet. Its second law: why matters more
+than how. Each row below names what a choice gained, what it cost, and why the cost was
+accepted.
+
+### Accepted
+
+| Choice | Gained | Cost | Why |
+|--------|--------|------|-----|
+| In-memory storage | Fast tests, nothing to install or run | State is lost on restart; one instance only | The project is about Go and domain modeling, not running a database. The repository port is where a real store goes. |
+| No service layer | Fewer layers and no pass-through calls | Handlers own load, act, save. A workflow across aggregates, or one that needs a transaction, has no home yet. | Six endpoints and no cross-aggregate workflows give a service layer nothing to coordinate. |
+| Repository takes and returns copies | No caller can change stored state by accident or outside the lock | A copy per read; `Task` may hold only value fields (see its doc comment); `transition` compares before and after so it does not save an unchanged copy | The in-memory store behaves like a real one, so replacing it does not change behavior. |
+| Last-write-wins `Save` | No versions, no 409 handling | Concurrent changes to one task can lose an update silently | With only a status to change, lost updates rarely matter. [Issue #8](https://github.com/farooq-teqniqly/go-task-api/issues/8) records when to revisit. |
+| `Status` as a plain `Open`/`Done` flag | Less code; transitions never fail and are idempotent | Relies on the exception in [`CLAUDE-domain-driven-design.md`](../CLAUDE-domain-driven-design.md#4-one-type-one-concept). The first state-specific field forces a split into state types that reaches the repository and handlers. | Both states have the same data and the same valid operations. |
+| `X-Owner-ID` header instead of authentication | Owner scoping could be built and tested now | The header proves nothing. Loopback binding and the host guard compensate, so reaching the API from another machine or a container needs `BIND_HOST`. | Owner scoping did not have to wait for an identity provider. |
+| Another owner's task is a 404, not a 403 | A caller cannot learn whether a task id exists | "Wrong owner" and "no such task" look the same when debugging | Privacy over diagnostics. |
+| Hand-written OpenAPI document | Full control over the contract and how it reads | It can drift from the code, so it needs the contract test and the same-commit rule | A readable contract was worth more than generated output. |
+| Standard library first | No dependencies; every mechanism is visible | More code to own: problem responses, body limits, the escape check in [`text.go`](../internal/task_management/infrastructure/http/text.go) | It is a learning project, and each dependency must justify itself. |
+| `OwnerID` parses the `USER` prefix itself | Contexts stay independent | The id format is duplicated, held in step by a comment | The no-cross-context-import rule outranks avoiding duplication. |
+
+### Not yet decided
+
+These choices are in place, but their costs were not weighed when they were made. Each
+needs a decision, or at least a note that the cost is accepted.
+
+| Choice | Hidden cost |
+|--------|-------------|
+| Value objects with validating constructors | More code at every boundary, and a zero value to check wherever a validated value is required. |
+| `ErrTaskNotFound` returned as an `error` | It is an expected alternative, which the DDD guide says should be a typed outcome. The repository follows the Go idiom instead, and that choice is not recorded. |
+| Rules held by convention only | A lighter toolchain, paid for with drift that only review catches (see [Gaps](#gaps)). |
+| Link rather than restate | Less drift, but readers jump between files and no doc reads on its own. |
+| Server-generated ids | Clients cannot choose an id, so a retried `POST /tasks` creates a second task. |
 
 ## Gaps
 
