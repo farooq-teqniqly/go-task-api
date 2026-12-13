@@ -124,7 +124,7 @@ is held in place.
 | A change to a route, DTO, or status updates the OpenAPI document in the same commit. | The OpenAPI contract test, run by the pre-push hook and CI. |
 | Code is formatted by `gofmt` and passes `go vet`; commits follow Conventional Commits. | The [git hooks](developer-onboarding.md#git-hooks) and [CI](developer-onboarding.md#continuous-integration). |
 | Docs change in the same commit as the code that makes them stale. | Convention; the pre-commit hook warns when the project's shape changes with no doc staged. |
-| Docs link to the source of truth rather than restate it, so there is less to drift. This page follows the same rule. | Convention and review. |
+| Docs link to the source of truth rather than restate it, so there is less to drift. This page follows the same rule. | Review, usually AI-assisted (see [Tradeoffs](#tradeoffs)). |
 
 This is the dimension the book's example illustrates with "only the business and services
 layer can access the persistence layer". The equivalent here: only the domain defines what
@@ -155,8 +155,6 @@ free choice is one whose cost has not been found yet. Its second law: why matter
 than how. Each row below names what a choice gained, what it cost, and why the cost was
 accepted.
 
-### Accepted
-
 | Choice | Gained | Cost | Why |
 |--------|--------|------|-----|
 | In-memory storage | Fast tests, nothing to install or run | State is lost on restart; one instance only | The project is about Go and domain modeling, not running a database. The repository port is where a real store goes. |
@@ -168,20 +166,11 @@ accepted.
 | Another owner's task is a 404, not a 403 | A caller cannot learn whether a task id exists | "Wrong owner" and "no such task" look the same when debugging | Privacy over diagnostics. |
 | Hand-written OpenAPI document | Full control over the contract and how it reads | It can drift from the code, so it needs the contract test and the same-commit rule | A readable contract was worth more than generated output. |
 | Standard library first | No dependencies; every mechanism is visible | More code to own: problem responses, body limits, the escape check in [`text.go`](../internal/task_management/infrastructure/http/text.go) | It is a learning project, and each dependency must justify itself. |
+| Value objects with validating constructors (`Title`, `TaskID`, `OwnerID`) | Every non-zero value is valid, and is created whole in one operation | More code at every boundary. Go always allows the zero value, which skips the constructor, so code that needs a validated value must check `IsZero`. | Cunningham's Whole Value pattern, as Vernon applies it in *Implementing Domain-Driven Design*: with immutability, the constructor is what ensures the Whole Value is created in one operation. The integrity of the value outweighs the extra code. |
+| Repository lookups report a missing task as `ErrTaskNotFound`, an `error` | Code reads as ordinary Go: `(T, error)` results checked with `errors.Is`, mapped to statuses in one table | Departs from the DDD guide, which reserves `error` for genuine failure and asks for typed outcomes for expected alternatives | Where Go idiom and pure DDD conflict, the idiom wins. The standard library reports absence the same way (`sql.ErrNoRows`, `fs.ErrNotExist`), and a sealed outcome type for a lookup would be an anti-idiomatic pattern forced onto the code. |
+| Link rather than restate | Less drift: each fact lives in one place | Readers jump between files, and no doc reads entirely on its own | Readers are expected to navigate with an AI assistant, which follows links at no cost. A restated copy that goes stale misleads human and AI readers alike. |
+| Judgment rules held by review rather than tooling | No tool can check them, and review catches drift | A reviewer can miss a violation, and review runs only when someone invokes it | `CLAUDE.md` is loaded into every AI session and a standards review checks each diff against it. This assumes an AI is in the loop on every change. Mechanical rules do not get this exemption; they belong in tooling (see [Gaps](#gaps)). |
 | `OwnerID` parses the `USER` prefix itself | Contexts stay independent | The id format is duplicated, held in step by a comment | The no-cross-context-import rule outranks avoiding duplication. |
-
-### Not yet decided
-
-These choices are in place, but their costs were not weighed when they were made. Each
-needs a decision, or at least a note that the cost is accepted.
-
-| Choice | Hidden cost |
-|--------|-------------|
-| Value objects with validating constructors | More code at every boundary, and a zero value to check wherever a validated value is required. |
-| `ErrTaskNotFound` returned as an `error` | It is an expected alternative, which the DDD guide says should be a typed outcome. The repository follows the Go idiom instead, and that choice is not recorded. |
-| Rules held by convention only | A lighter toolchain, paid for with drift that only review catches (see [Gaps](#gaps)). |
-| Link rather than restate | Less drift, but readers jump between files and no doc reads on its own. |
-| Server-generated ids | Clients cannot choose an id, so a retried `POST /tasks` creates a second task. |
 
 ## Gaps
 
@@ -198,3 +187,7 @@ Where the architecture as described is not yet fully in place:
   `task_management` parses user ids itself, ahead of that context.
 - The `X-Owner-ID` header stands in for authentication. It identifies the caller but
   proves nothing, which is why the server binds to loopback by default.
+- `POST /tasks` is not idempotent. Ids are generated by the server, so a client that
+  retries after a lost response creates a second task. The planned fix is an
+  `Idempotency-Key` request header, scoped to the owner, that replays the first response;
+  see [issue #28](https://github.com/farooq-teqniqly/go-task-api/issues/28).
