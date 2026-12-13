@@ -73,6 +73,9 @@ The `task_management` context is implemented end to end: domain, in-memory repos
 and HTTP handler, wired in `cmd/api/main.go`. `shared_kernel/domainid` is implemented and
 tested too. The `user_management` files are still placeholders and are not wired in.
 
+For the architecture behind this layout (its style, the characteristics it favors, and the
+rules and guidelines that keep it in shape), see [Architecture](architecture.md).
+
 ## Running the API
 
 ```sh

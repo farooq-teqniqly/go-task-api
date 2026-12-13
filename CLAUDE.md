@@ -67,7 +67,7 @@ Before every commit, compare the staged diff against `README.md`,
 diff makes false or incomplete. Typical triggers: a new or removed package or directory,
 a changed hook or tooling step, a new way to build/run/test, a changed convention.
 
-- Prefer linking to the source of truth over restating it, so there is less to drift.
+- Link to the source of truth; do not restate it, so there is less to drift.
 - The `pre-commit` hook prints a warning when the project's shape changes with no doc
   staged. Treat it as a prompt to check, not as proof either way: it cannot tell whether
   a doc is accurate, and it stays silent about changes it does not recognize.
