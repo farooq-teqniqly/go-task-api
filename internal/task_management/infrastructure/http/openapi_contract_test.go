@@ -240,13 +240,14 @@ func TestContractChecked_ResponseOutsideTheSpec_ReportsFailure(t *testing.T) {
 }
 
 // A response only has to fit what the document says, so a document that says less always
-// passes. This pins what the responses cannot: each body, or each item of a list body, is
-// one of the response components, those are closed, non-null objects with no optional
-// field, and a created task comes with its Location.
+// passes. The next three tests pin what the responses cannot.
+
+// sharedResponseSchemas are the components that every response body must use.
+var sharedResponseSchemas = []string{"Task", "Problem"}
+
 func TestOpenAPI_Responses_AreFullyDescribed(t *testing.T) {
 	t.Parallel()
 	doc := mustLoadContract(t).doc
-	components := []string{"Task", "Problem"}
 
 	for path, item := range doc.Paths.Map() {
 		// The document itself is not task data; internal/openapi checks that response.
@@ -254,18 +255,30 @@ func TestOpenAPI_Responses_AreFullyDescribed(t *testing.T) {
 			continue
 		}
 		for method, operation := range item.Operations() {
-			for status, response := range operation.Responses.Map() {
-				for mediaType, content := range response.Value.Content {
-					if !usesComponent(content.Schema, components) {
-						t.Errorf("%s %s: %s %s body is not described by one of %v",
-							method, path, status, mediaType, components)
-					}
-				}
+			assertBodiesUseSharedSchemas(t, method+" "+path, operation.Responses)
+		}
+	}
+}
+
+// assertBodiesUseSharedSchemas reports every response body of operation that is not one of
+// sharedResponseSchemas, or a list of one.
+func assertBodiesUseSharedSchemas(t *testing.T, operation string, responses *openapi3.Responses) {
+	t.Helper()
+	for status, response := range responses.Map() {
+		for mediaType, content := range response.Value.Content {
+			if !usesComponent(content.Schema, sharedResponseSchemas) {
+				t.Errorf("%s: %s %s body is not described by one of %v",
+					operation, status, mediaType, sharedResponseSchemas)
 			}
 		}
 	}
+}
 
-	for _, name := range components {
+func TestOpenAPI_ResponseSchemas_AreClosedWithEveryPropertyRequired(t *testing.T) {
+	t.Parallel()
+	doc := mustLoadContract(t).doc
+
+	for _, name := range sharedResponseSchemas {
 		component := doc.Components.Schemas[name]
 		if component == nil {
 			t.Fatalf("schema %s is not defined", name)
@@ -282,6 +295,11 @@ func TestOpenAPI_Responses_AreFullyDescribed(t *testing.T) {
 			t.Errorf("%s required = %v, want every property %v", name, required, properties)
 		}
 	}
+}
+
+func TestOpenAPI_CreateTaskResponse_RequiresLocation(t *testing.T) {
+	t.Parallel()
+	doc := mustLoadContract(t).doc
 
 	tasks := doc.Paths.Value("/tasks")
 	if tasks == nil || tasks.Post == nil {
