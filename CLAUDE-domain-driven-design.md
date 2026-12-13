@@ -149,6 +149,12 @@ Reserve `error` for genuine failure (I/O, a repository that cannot reach its sto
 for business alternatives. Constructors that reject invalid input returning
 `(T, error)` are fine: invalid input is not a state transition.
 
+**Exception: absence on lookup.** A repository reports a missing entity as a sentinel error
+(`ErrTaskNotFound`), the way the standard library does (`sql.ErrNoRows`, `fs.ErrNotExist`).
+Where Go idiom and this guide conflict, follow the idiom rather than force an
+anti-idiomatic pattern. Typed outcomes remain the rule for domain operations with several
+business results.
+
 ---
 
 ## Checklist for AI-generated domain models
