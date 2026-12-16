@@ -9,6 +9,8 @@ updates:
     groups:
       go-minor-patch:
         update-types: [minor, patch]
+        # Pre-1.0: a v0.0.x bump may break, so it gets its own PR instead of hiding in the group.
+        exclude-patterns: ["github.com/LukasNiessen/*"]
 
   # ci.yaml pins actions by commit SHA; Dependabot updates the SHA and the version comment.
   - package-ecosystem: github-actions
