@@ -58,6 +58,7 @@ internal/<context>/
   infrastructure/http/           handlers and request/response DTOs
   infrastructure/in_memory/      repository implementations
 internal/openapi/                hand-written OpenAPI description of the HTTP API, and serving it
+internal/archtest/               tests that enforce the architecture's import rules
 internal/shared_kernel/          technical building blocks shared by all contexts
   domainid/                      PREFIX-BODY Crockford base32 ids, e.g. TASK-7K2QXM9PZT
 ```
