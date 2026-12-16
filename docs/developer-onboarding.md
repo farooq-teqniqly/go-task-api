@@ -268,7 +268,11 @@ Notes:
   configured by [`sonar-project.properties`](../sonar-project.properties). Analysis needs
   the `SONAR_TOKEN` repository secret, and Automatic Analysis turned off in the project.
   Dependabot pull requests read the Dependabot secrets instead, so add `SONAR_TOKEN` there
-  too before enabling Dependabot.
+  too, or `analyze` fails on them.
+- [`dependabot.yml`](../.github/dependabot.yml) opens a weekly pull request for Go modules and
+  for the actions pinned in `ci.yaml`, grouping minor and patch updates. Commits are prefixed
+  `build(deps)` and `ci(deps)` to pass the `commit-msg` hook. Each PR runs the same checks,
+  including the architecture tests, so an update that breaks them shows up there.
 
 ## Commit messages
 
