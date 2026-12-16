@@ -268,7 +268,15 @@ Notes:
   configured by [`sonar-project.properties`](../sonar-project.properties). Analysis needs
   the `SONAR_TOKEN` repository secret, and Automatic Analysis turned off in the project.
   Dependabot pull requests read the Dependabot secrets instead, so add `SONAR_TOKEN` there
-  too before enabling Dependabot.
+  too, or `analyze` fails on them.
+- [`dependabot.yml`](../.github/dependabot.yml) opens a weekly pull request for Go modules and
+  for the actions pinned in `ci.yaml`, grouping minor and patch updates. ArchUnitGo is
+  pre-1.0, so it is left out of the group and gets its own PR. Commits are prefixed
+  `build(deps)` and `ci(deps)` so that squash-merge subjects are already Conventional Commits
+  (the local `commit-msg` hook does not run on Dependabot's commits). Each PR runs the same
+  checks, including the architecture tests, so an update that breaks them shows up there.
+- Dependabot cannot see the tool versions pinned in the `env` blocks of `ci.yaml`
+  (`ACTIONLINT_VERSION` with `ACTIONLINT_SHA256`, and `BRUNO_CLI_VERSION`). Bump those by hand.
 
 ## Commit messages
 
