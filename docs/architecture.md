@@ -111,9 +111,9 @@ is held in place.
 
 | Decision | How it is held in place |
 |----------|-------------------------|
-| `domain/` imports nothing from `infrastructure/`, HTTP, or storage. | Convention and review (see [Gaps](#gaps)). |
-| A context does not import another context's `domain` package; identifiers cross the boundary as values. `OwnerID` parses the `USER` prefix rather than importing a `UserID`. | Convention and review. |
-| `cmd/api/main.go` is the only place that wires concrete types. No globals or `init()` wiring. | Convention; `newHandler` is tested to build the same object graph production uses. |
+| `domain/` imports nothing from `infrastructure/`, `cmd/`, `net/http`, `database/sql`, or any third-party module. | Architecture tests in [`arch_test.go`](../internal/archtest/arch_test.go), run by the pre-push hook and CI. They check production files only, not `_test.go` files. |
+| A context does not import another context's `domain` package; identifiers cross the boundary as values. `OwnerID` parses the `USER` prefix rather than importing a `UserID`. | Architecture tests in [`arch_test.go`](../internal/archtest/arch_test.go): neither context imports the other. |
+| `cmd/api/main.go` is the only place that wires concrete types. No globals or `init()` wiring. | Convention; an architecture test in [`arch_test.go`](../internal/archtest/arch_test.go) keeps `infrastructure/http` from importing `infrastructure/in_memory`; `newHandler` is tested to build the same object graph production uses. |
 | Repository interfaces live in `domain/` and do not leak storage types. | The compiler: `var _ domain.TaskRepository = (*TaskRepository)(nil)` fails the build if the adapter drifts from the port. |
 | Packages are private to the module. | Go's `internal/` directory, enforced by the compiler. |
 | Domain fields are unexported and set only through validating constructors. | The compiler: code outside `domain` cannot set them. |
@@ -176,9 +176,6 @@ accepted.
 
 Where the architecture as described is not yet fully in place:
 
-- The import rules for `domain/` and between contexts are held by convention and review
-  only. A test that walks `go list -deps` for each `domain` package, or a linter such as
-  `depguard`, would turn them into checked rules.
 - The context-first signature is also unchecked. `go vet` does not test it; a linter rule
   such as revive's `context-as-argument` would.
 - The error rules are unchecked too. `errcheck` would catch an ignored error, and

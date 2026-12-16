@@ -28,6 +28,9 @@ anti-corruption seam.
 `bruno/` holds the Bruno collection that tests a running API end to end; see
 [End-to-end tests with Bruno](docs/developer-onboarding.md#end-to-end-tests-with-bruno).
 
+`internal/archtest/` is not a context either: its tests enforce the import rules above and in
+[`docs/architecture.md`](docs/architecture.md). Break one and `go test ./...` fails.
+
 `internal/openapi/` is not a context: it holds the API's OpenAPI document and serves it.
 
 `internal/shared_kernel/` holds technical building blocks every context may import, never
