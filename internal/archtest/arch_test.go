@@ -7,7 +7,7 @@ import (
 	archunit "github.com/LukasNiessen/ArchUnitGo"
 )
 
-func TestDomain_ImportsInfrastructure_IsRejected(t *testing.T) {
+func TestDomain_HasNoImportOfInfrastructure(t *testing.T) {
 	t.Parallel()
 
 	rule := archunit.ProjectFiles(nil).
@@ -19,7 +19,7 @@ func TestDomain_ImportsInfrastructure_IsRejected(t *testing.T) {
 	archunit.AssertPasses(t, rule, nil)
 }
 
-func TestDomain_ImportsCmd_IsRejected(t *testing.T) {
+func TestDomain_HasNoImportOfCmd(t *testing.T) {
 	t.Parallel()
 
 	rule := archunit.ProjectFiles(nil).
@@ -31,7 +31,7 @@ func TestDomain_ImportsCmd_IsRejected(t *testing.T) {
 	archunit.AssertPasses(t, rule, nil)
 }
 
-func TestDomain_ImportsHTTPOrSQL_IsRejected(t *testing.T) {
+func TestDomain_HasNoImportOfHTTPOrSQL(t *testing.T) {
 	t.Parallel()
 
 	rule := archunit.ProjectFiles(nil).
@@ -44,7 +44,7 @@ func TestDomain_ImportsHTTPOrSQL_IsRejected(t *testing.T) {
 	archunit.AssertPasses(t, rule, nil)
 }
 
-func TestDomain_ImportsThirdPartyModule_IsRejected(t *testing.T) {
+func TestDomain_HasNoImportOfThirdPartyModule(t *testing.T) {
 	t.Parallel()
 
 	rule := archunit.ProjectFiles(nil).
@@ -56,7 +56,19 @@ func TestDomain_ImportsThirdPartyModule_IsRejected(t *testing.T) {
 	archunit.AssertPasses(t, rule, nil)
 }
 
-func TestTaskManagement_ImportsUserManagement_IsRejected(t *testing.T) {
+func TestSharedKernel_HasNoImportOfThirdPartyModule(t *testing.T) {
+	t.Parallel()
+
+	rule := archunit.ProjectFiles(nil).
+		InFolder("internal/shared_kernel/**").
+		ShouldNot().
+		DependOnExternalModules().
+		Matching("*.*/**")
+
+	archunit.AssertPasses(t, rule, nil)
+}
+
+func TestTaskManagement_HasNoImportOfUserManagement(t *testing.T) {
 	t.Parallel()
 
 	rule := archunit.ProjectFiles(nil).
@@ -68,7 +80,7 @@ func TestTaskManagement_ImportsUserManagement_IsRejected(t *testing.T) {
 	archunit.AssertPasses(t, rule, nil)
 }
 
-func TestUserManagement_ImportsTaskManagement_IsRejected(t *testing.T) {
+func TestUserManagement_HasNoImportOfTaskManagement(t *testing.T) {
 	t.Parallel()
 
 	rule := archunit.ProjectFiles(nil).
@@ -80,7 +92,7 @@ func TestUserManagement_ImportsTaskManagement_IsRejected(t *testing.T) {
 	archunit.AssertPasses(t, rule, nil)
 }
 
-func TestHTTPAdapter_ImportsInMemoryAdapter_IsRejected(t *testing.T) {
+func TestHTTPAdapter_HasNoImportOfInMemoryAdapter(t *testing.T) {
 	t.Parallel()
 
 	rule := archunit.ProjectFiles(nil).

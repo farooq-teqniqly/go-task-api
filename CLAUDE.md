@@ -29,7 +29,9 @@ anti-corruption seam.
 [End-to-end tests with Bruno](docs/developer-onboarding.md#end-to-end-tests-with-bruno).
 
 `internal/archtest/` is not a context either: its tests enforce the import rules above and in
-[`docs/architecture.md`](docs/architecture.md). Break one and `go test ./...` fails.
+[`docs/architecture.md`](docs/architecture.md). Break one and `go test ./...` fails. The tests check production files only, so an import
+in a `_test.go` file is not caught. They ban every import between the two contexts, not
+only of `domain`; an anti-corruption seam needs a deliberate change to the tests.
 
 `internal/openapi/` is not a context: it holds the API's OpenAPI document and serves it.
 
