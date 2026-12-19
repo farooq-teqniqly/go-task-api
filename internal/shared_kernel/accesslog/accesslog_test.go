@@ -28,6 +28,18 @@ func TestMiddleware_Handler_LogsMethodPathStatusAtDebug(t *testing.T) {
 		{"explicit status", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusCreated) }, "status=201"},
 		{"body without WriteHeader is 200", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "x") }, "status=200"},
 		{"nothing written is 200", func(http.ResponseWriter, *http.Request) {}, "status=200"},
+		{"body then WriteHeader keeps the implicit 200", func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, "x")
+			w.WriteHeader(http.StatusTeapot)
+		}, "status=200"},
+		{"repeated WriteHeader keeps the first", func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusCreated)
+			w.WriteHeader(http.StatusTeapot)
+		}, "status=201"},
+		{"informational status is not final", func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusEarlyHints)
+			w.WriteHeader(http.StatusNoContent)
+		}, "status=204"},
 	}
 
 	for _, tt := range tests {
@@ -105,5 +117,22 @@ func TestMiddleware_Wrapper_StillSupportsFlush(t *testing.T) {
 
 	if flushErr != nil {
 		t.Errorf("Flush() error = %v, want nil", flushErr)
+	}
+}
+
+func TestMiddleware_HandlerPanics_StillLogsRequest(t *testing.T) {
+	t.Parallel()
+	var buf bytes.Buffer
+	h := accesslog.Middleware(newLogger(&buf, slog.LevelDebug), http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		panic("boom")
+	}))
+
+	func() {
+		defer func() { _ = recover() }()
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/x", nil))
+	}()
+
+	if out := buf.String(); !strings.Contains(out, "path=/x") || !strings.Contains(out, "status=500") {
+		t.Errorf("log %q, want an entry for /x with status=500", out)
 	}
 }
