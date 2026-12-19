@@ -39,7 +39,7 @@ func TestMiddleware_AnyResponse_SetsCacheAndSniffingHeaders(t *testing.T) {
 	}
 }
 
-func TestMiddleware_HandlerSetsOwnHeaders_KeepsThem(t *testing.T) {
+func TestMiddleware_HandlerSetsOtherHeader_KeepsItAndSafeHeaders(t *testing.T) {
 	t.Parallel()
 	h := safeheaders.Middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -48,7 +48,28 @@ func TestMiddleware_HandlerSetsOwnHeaders_KeepsThem(t *testing.T) {
 
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
 
-	if got := rec.Header().Get("Content-Type"); got != "application/json" {
-		t.Errorf("Content-Type = %q, want application/json", got)
+	got := rec.Header()
+	if v := got.Get("Content-Type"); v != "application/json" {
+		t.Errorf("Content-Type = %q, want application/json", v)
+	}
+	if v := got.Get("Cache-Control"); v != "no-store" {
+		t.Errorf("Cache-Control = %q, want no-store", v)
+	}
+	if v := got.Get("X-Content-Type-Options"); v != "nosniff" {
+		t.Errorf("X-Content-Type-Options = %q, want nosniff", v)
+	}
+}
+
+func TestMiddleware_HandlerSetsSafeHeader_ReplacesDefault(t *testing.T) {
+	t.Parallel()
+	h := safeheaders.Middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Cache-Control", "max-age=60")
+	}))
+	rec := httptest.NewRecorder()
+
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+
+	if got := rec.Header().Get("Cache-Control"); got != "max-age=60" {
+		t.Errorf("Cache-Control = %q, want the handler's max-age=60", got)
 	}
 }

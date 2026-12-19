@@ -40,9 +40,9 @@ func NewTaskHandler(repo domain.TaskRepository, now func() time.Time) (*TaskHand
 	return &TaskHandler{repo: repo, now: now}, nil
 }
 
-// Routes returns the handler's routes as a single http.Handler. Every response, including
-// the mux's own 404 and 405, is marked uncacheable and not sniffable: tasks are per owner
-// and mutable, so no cache may keep them.
+// Routes returns the handler's routes as a single http.Handler. It sets no response
+// headers of its own: Cache-Control and nosniff come from the safeheaders middleware that
+// run wraps around it, so serve Routes only behind that middleware.
 func (h *TaskHandler) Routes() nethttp.Handler {
 	mux := nethttp.NewServeMux()
 	mux.HandleFunc("POST /tasks", h.create)

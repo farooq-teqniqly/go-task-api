@@ -63,7 +63,7 @@ internal/shared_kernel/          technical building blocks shared by all context
   domainid/                      PREFIX-BODY Crockford base32 ids, e.g. TASK-7K2QXM9PZT
   requestid/                     X-Request-ID middleware, context accessors, slog handler
   accesslog/                     Debug-level one-line-per-request log
-  safeheaders/                   Cache-Control no-store and nosniff on every response
+  safeheaders/                   Cache-Control no-store and nosniff on every routed response
 ```
 
 Current bounded contexts: `task_management` and `user_management`. Dependencies point

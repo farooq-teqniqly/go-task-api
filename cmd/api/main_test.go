@@ -248,9 +248,6 @@ func TestRun_LoopbackListenerForeignHost_Rejects(t *testing.T) {
 	if resp.StatusCode != http.StatusMisdirectedRequest {
 		t.Errorf("status = %d, want 421", resp.StatusCode)
 	}
-	if cc := resp.Header.Get("Cache-Control"); cc != "no-store" {
-		t.Errorf("Cache-Control = %q, want no-store", cc)
-	}
 }
 
 // waitUntilRefused returns once addr no longer accepts connections.
@@ -475,47 +472,75 @@ func TestLogLevel_UnknownValue_ReturnsErrorAndInfo(t *testing.T) {
 	}
 }
 
-func TestRun_AnyResponse_CarriesSafeHeaders(t *testing.T) {
-	t.Parallel()
+// wildcardAddrListener reports a non-loopback address while listening on loopback, so a
+// test can exercise a wider binding without opening a port to the network.
+type wildcardAddrListener struct{ net.Listener }
+
+func (l wildcardAddrListener) Addr() net.Addr {
+	return &net.TCPAddr{IP: net.IPv4zero, Port: l.Listener.Addr().(*net.TCPAddr).Port}
+}
+
+func startRun(t *testing.T, wrap func(net.Listener) net.Listener) string {
+	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
+	addr := ln.Addr().String()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- run(ctx, ln, testNow, slog.Default()) }()
+	go func() { done <- run(ctx, wrap(ln), testNow, slog.Default()) }()
 	t.Cleanup(func() {
 		cancel()
 		<-done
 	})
 
+	return addr
+}
+
+func TestRun_AnyResponse_CarriesSafeHeaders(t *testing.T) {
+	t.Parallel()
+	loopback := startRun(t, func(ln net.Listener) net.Listener { return ln })
+	wildcard := startRun(t, func(ln net.Listener) net.Listener { return wildcardAddrListener{ln} })
+	noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
 	tests := []struct {
 		name   string
+		addr   string
 		method string
 		path   string
 		host   string
+		body   string
 		want   int
 	}{
-		{"task route", http.MethodGet, "/tasks", "", http.StatusUnauthorized},
-		{"router 404", http.MethodGet, "/nope", "", http.StatusNotFound},
-		{"router 405", http.MethodPut, "/tasks", "", http.StatusMethodNotAllowed},
-		{"OpenAPI document", http.MethodGet, "/openapi.yaml", "", http.StatusOK},
-		{"OpenAPI wrong method", http.MethodPost, "/openapi.yaml", "", http.StatusMethodNotAllowed},
-		{"host-guard rejection", http.MethodGet, "/tasks", "attacker.example", http.StatusMisdirectedRequest},
+		{"task route", loopback, http.MethodGet, "/tasks", "", "", http.StatusUnauthorized},
+		{"created task", loopback, http.MethodPost, "/tasks", "", `{"title":"headers"}`, http.StatusCreated},
+		{"router 404", loopback, http.MethodGet, "/nope", "", "", http.StatusNotFound},
+		{"router 405", loopback, http.MethodPut, "/tasks", "", "", http.StatusMethodNotAllowed},
+		{"router redirect", loopback, http.MethodGet, "//tasks", "", "", http.StatusTemporaryRedirect},
+		{"OpenAPI document", loopback, http.MethodGet, "/openapi.yaml", "", "", http.StatusOK},
+		{"OpenAPI HEAD", loopback, http.MethodHead, "/openapi.yaml", "", "", http.StatusOK},
+		{"OpenAPI wrong method", loopback, http.MethodPost, "/openapi.yaml", "", "", http.StatusMethodNotAllowed},
+		{"host-guard rejection", loopback, http.MethodGet, "/tasks", "attacker.example", "", http.StatusMisdirectedRequest},
+		{"wider binding, any host", wildcard, http.MethodGet, "/tasks", "attacker.example", "", http.StatusUnauthorized},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			req, err := http.NewRequest(tt.method, "http://"+ln.Addr().String()+tt.path, nil)
+			req, err := http.NewRequest(tt.method, "http://"+tt.addr+tt.path, strings.NewReader(tt.body))
 			if err != nil {
 				t.Fatalf("building request: %v", err)
 			}
 			if tt.host != "" {
 				req.Host = tt.host
 			}
+			if tt.body != "" {
+				req.Header.Set("X-Owner-ID", testOwner)
+				req.Header.Set("Content-Type", "application/json")
+			}
 
-			resp, err := http.DefaultClient.Do(req)
+			resp, err := noRedirect.Do(req)
 			if err != nil {
 				t.Fatalf("%s %s: %v", tt.method, tt.path, err)
 			}
