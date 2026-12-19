@@ -930,7 +930,8 @@ func TestTaskHandler_UnexpectedFailure_LogsTheRequestID(t *testing.T) {
 	t.Cleanup(func() { slog.SetDefault(previous) })
 	repo := &failingRepository{TaskRepository: in_memory.NewTaskRepository(), listErr: errors.New("store down")}
 	h := newRoutes(t, repo, func() time.Time { return fixedNow })
-	req := httptest.NewRequestWithContext(requestid.NewContext(context.Background(), "req-123"), http.MethodGet, "/tasks", nil)
+	req := httptest.NewRequest(http.MethodGet, "/tasks", nil)
+	req.Header.Set(requestid.Header, "req-123")
 	req.Header.Set("X-Owner-ID", ownerA)
 	rec := httptest.NewRecorder()
 

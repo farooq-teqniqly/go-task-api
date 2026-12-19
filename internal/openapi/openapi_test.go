@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/farooq-teqniqly/go-task-api/internal/openapi"
+	"github.com/farooq-teqniqly/go-task-api/internal/shared_kernel/requestid"
 
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/getkin/kin-openapi/openapi3filter"
@@ -32,7 +33,8 @@ func TestMount_Get_ServesTheDocumentAsItDescribesItself(t *testing.T) {
 		t.Fatalf("reading the document: %v", err)
 	}
 
-	rec := serve(http.MethodGet, "/openapi.yaml")
+	rec := httptest.NewRecorder()
+	requestid.Middleware(openapi.Mount(http.NotFoundHandler())).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/openapi.yaml", nil))
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
@@ -72,8 +74,9 @@ func TestMount_Get_ServesTheDocumentAsItDescribesItself(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the document does not describe its own route: %v", err)
 	}
-	// ValidateRequest accepts an omitted optional parameter or body, so assert none is declared.
-	if len(route.PathItem.Parameters) != 0 || len(route.Operation.Parameters) != 0 || route.Operation.RequestBody != nil {
+	// ValidateRequest accepts an omitted optional parameter or body, so assert the only one
+	// declared is the request id, which the wrapping middleware reads.
+	if !onlyRequestID(route.PathItem.Parameters) || len(route.Operation.Parameters) != 0 || route.Operation.RequestBody != nil {
 		t.Error("the document declares a parameter or body the handler ignores")
 	}
 	request := &openapi3filter.RequestValidationInput{Request: req, PathParams: params, Route: route}
@@ -146,4 +149,8 @@ func TestMount_MethodAndPath_ReturnsStatusAndHeaders(t *testing.T) {
 			}
 		})
 	}
+}
+
+func onlyRequestID(params openapi3.Parameters) bool {
+	return len(params) == 1 && params[0].Value.Name == requestid.Header && params[0].Value.In == openapi3.ParameterInHeader
 }

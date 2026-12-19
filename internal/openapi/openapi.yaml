@@ -31,6 +31,8 @@ servers:
   - url: /
 paths:
   /openapi.yaml:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
     get:
       operationId: getOpenAPIDocument
       summary: Get this document
@@ -38,6 +40,9 @@ paths:
       responses:
         "200":
           description: This OpenAPI document.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
           content:
             application/yaml:
               schema:
@@ -64,6 +69,8 @@ paths:
         "201":
           description: The new, open task.
           headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
             Location:
               required: true
               description: Path of the new task.
@@ -90,6 +97,9 @@ paths:
       responses:
         "200":
           description: The owner's tasks in creation order, possibly none.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
           content:
             application/json:
               schema:
@@ -125,6 +135,9 @@ paths:
       responses:
         "204":
           description: The task was deleted. There is no body.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -174,6 +187,13 @@ paths:
         "500":
           $ref: "#/components/responses/InternalServerError"
 components:
+  headers:
+    RequestID:
+      description: The id of this request, also in the server's logs for it.
+      required: true
+      schema:
+        type: string
+        pattern: "^[A-Za-z0-9._-]{1,128}$"
   parameters:
     RequestID:
       name: X-Request-ID
