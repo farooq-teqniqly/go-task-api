@@ -327,6 +327,10 @@ git push origin v0.1.0
 
 The workflow does not run CI, so check that CI passed on that commit before tagging it.
 
+The repository ruleset "Protect version tags" lets only repository admins create, move, or
+delete `v*` tags. It matters because the check that a tag is on `main` is part of the tagged
+commit, so a commit could remove it.
+
 The image tags drop the `v`. The version itself is always published. `X.Y`, `X` (not for `v0`),
 and `latest` move only when the version is the highest stable git tag on `main` in that line, and a
 prerelease moves none of them; see the workflow's `Derive image tags and labels` step. The
