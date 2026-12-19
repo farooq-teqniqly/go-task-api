@@ -21,6 +21,7 @@ jobs:
       packages: write
     outputs:
       commit: ${{ steps.source.outputs.commit }}
+      latest: ${{ steps.order.outputs.latest }}
 
     steps:
       - name: Checkout code
@@ -156,6 +157,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           BUILT_COMMIT: ${{ needs.publish.outputs.commit }}
+          IS_LATEST: ${{ needs.publish.outputs.latest }}
         run: |
           # --verify-tag checks only that the name exists, not that the tag has not moved.
           tagged=$(gh api "repos/$GH_REPO/commits/refs/tags/$GITHUB_REF_NAME" --jq .sha)
@@ -166,7 +168,8 @@ jobs:
           if lookup=$(gh release view "$GITHUB_REF_NAME" 2>&1); then
             echo "Release $GITHUB_REF_NAME already exists."
           elif echo "$lookup" | grep -qi "release not found"; then
-            flags=()
+            # Without --latest, the API marks every new stable release as "Latest".
+            flags=("--latest=${IS_LATEST}")
             if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease); fi
             gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" \
               --generate-notes "${flags[@]}"
