@@ -551,40 +551,6 @@ func TestTaskHandler_Delete_Failure_ReturnsProblem(t *testing.T) {
 	}
 }
 
-func TestTaskHandler_AnyResponse_SetsSecurityAndCacheHeaders(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name   string
-		method string
-		target string
-		owner  string
-		body   string
-	}{
-		{"created", http.MethodPost, "/tasks", ownerA, `{"title":"x"}`},
-		{"listed", http.MethodGet, "/tasks", ownerA, ""},
-		{"problem", http.MethodGet, "/tasks/" + missingTaskID, ownerA, ""},
-		{"unknown route", http.MethodGet, "/nope", ownerA, ""},
-		{"wrong method", http.MethodPut, "/tasks", ownerA, ""},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			h := newTestHandler(t)
-
-			rec := do(t, h, tt.method, tt.target, tt.owner, tt.body)
-
-			if got := rec.Header().Get("Cache-Control"); got != "no-store" {
-				t.Errorf("Cache-Control = %q, want no-store", got)
-			}
-			if got := rec.Header().Get("X-Content-Type-Options"); got != "nosniff" {
-				t.Errorf("X-Content-Type-Options = %q, want nosniff", got)
-			}
-		})
-	}
-}
-
 // overlappingRepository runs afterGet once, between a request's load and its next step, so
 // a test can interleave a second request at that point.
 type overlappingRepository struct {

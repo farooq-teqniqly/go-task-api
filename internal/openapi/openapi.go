@@ -19,7 +19,9 @@ var document []byte
 // other method gets 405.
 //
 // It wraps next instead of registering a route in an outer ServeMux, which would redirect
-// non-canonical paths itself, without the headers next sets on its own redirects.
+// non-canonical paths itself, bypassing whatever next does for them. It sets no
+// Cache-Control or nosniff header of its own; safeheaders.Middleware does that for every
+// response.
 func Mount(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != path {
@@ -27,8 +29,6 @@ func Mount(next http.Handler) http.Handler {
 			return
 		}
 
-		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("X-Content-Type-Options", "nosniff")
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			w.Header().Set("Allow", "GET, HEAD")
 			http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)

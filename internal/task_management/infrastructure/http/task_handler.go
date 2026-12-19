@@ -40,9 +40,9 @@ func NewTaskHandler(repo domain.TaskRepository, now func() time.Time) (*TaskHand
 	return &TaskHandler{repo: repo, now: now}, nil
 }
 
-// Routes returns the handler's routes as a single http.Handler. Every response, including
-// the mux's own 404 and 405, is marked uncacheable and not sniffable: tasks are per owner
-// and mutable, so no cache may keep them.
+// Routes returns the handler's routes as a single http.Handler. It does not set
+// Cache-Control or X-Content-Type-Options itself: those defaults come from the safeheaders
+// middleware that run wraps around it, so serve Routes only behind that middleware.
 func (h *TaskHandler) Routes() nethttp.Handler {
 	mux := nethttp.NewServeMux()
 	mux.HandleFunc("POST /tasks", h.create)
@@ -52,7 +52,7 @@ func (h *TaskHandler) Routes() nethttp.Handler {
 	mux.HandleFunc("POST /tasks/{id}/complete", h.transition((*domain.Task).Complete))
 	mux.HandleFunc("POST /tasks/{id}/reopen", h.transition((*domain.Task).Reopen))
 
-	return withSafeHeaders(mux)
+	return mux
 }
 
 // create serves POST /tasks. It returns 201 with the new task and a Location header, 400 if

@@ -47,7 +47,8 @@ domain concepts. Keep it small: a type that belongs to one context lives in that
   prefix.
 - `shared_kernel/requestid` -- `X-Request-ID` middleware, context accessors, and the slog
   handler that adds `request_id` to log entries; `shared_kernel/accesslog` -- the Debug-level
-  access log. Both are wired in `run`; see [`docs/request-pipeline.md`](docs/request-pipeline.md).
+  access log; `shared_kernel/safeheaders` -- `Cache-Control: no-store` and `nosniff` on every
+  response. All three are wired once, in `run`, so a new route needs none of them; see [`docs/request-pipeline.md`](docs/request-pipeline.md).
 
 ## Project-specific rules
 

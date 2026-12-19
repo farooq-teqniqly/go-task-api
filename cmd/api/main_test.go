@@ -77,9 +77,6 @@ func TestNewHandler_WiredGraph_CreatesThenReadsTask(t *testing.T) {
 	if got.StatusCode != http.StatusOK {
 		t.Errorf("GET status = %d, want 200", got.StatusCode)
 	}
-	if cc := got.Header.Get("Cache-Control"); cc != "no-store" {
-		t.Errorf("Cache-Control = %q, want no-store", cc)
-	}
 }
 
 func TestNewHandler_WiredGraph_ServesTheOpenAPIDocument(t *testing.T) {
@@ -250,9 +247,6 @@ func TestRun_LoopbackListenerForeignHost_Rejects(t *testing.T) {
 
 	if resp.StatusCode != http.StatusMisdirectedRequest {
 		t.Errorf("status = %d, want 421", resp.StatusCode)
-	}
-	if cc := resp.Header.Get("Cache-Control"); cc != "no-store" {
-		t.Errorf("Cache-Control = %q, want no-store", cc)
 	}
 }
 
@@ -475,5 +469,100 @@ func TestLogLevel_UnknownValue_ReturnsErrorAndInfo(t *testing.T) {
 	}
 	if got != slog.LevelInfo {
 		t.Errorf("logLevel(\"debg\") = %v, want info", got)
+	}
+}
+
+// wildcardAddrListener reports a non-loopback address while listening on loopback, so a
+// test can exercise a wider binding without opening a port to the network.
+type wildcardAddrListener struct{ net.Listener }
+
+func (l wildcardAddrListener) Addr() net.Addr {
+	return &net.TCPAddr{IP: net.IPv4zero, Port: l.Listener.Addr().(*net.TCPAddr).Port}
+}
+
+func startRun(t *testing.T, wrap func(net.Listener) net.Listener) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	addr := ln.Addr().String()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- run(ctx, wrap(ln), testNow, slog.Default()) }()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+
+	return addr
+}
+
+type safeHeadersCase struct {
+	name   string
+	addr   string
+	method string
+	path   string
+	host   string
+	body   string
+	want   int
+}
+
+func assertSafeHeaders(t *testing.T, client *http.Client, tt safeHeadersCase) {
+	t.Helper()
+	req, err := http.NewRequest(tt.method, "http://"+tt.addr+tt.path, strings.NewReader(tt.body))
+	if err != nil {
+		t.Fatalf("building request: %v", err)
+	}
+	if tt.host != "" {
+		req.Host = tt.host
+	}
+	if tt.body != "" {
+		req.Header.Set("X-Owner-ID", testOwner)
+		req.Header.Set("Content-Type", "application/json")
+	}
+
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("%s %s: %v", tt.method, tt.path, err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != tt.want {
+		t.Errorf("status = %d, want %d", resp.StatusCode, tt.want)
+	}
+	if got := resp.Header.Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control = %q, want no-store", got)
+	}
+	if got := resp.Header.Get("X-Content-Type-Options"); got != "nosniff" {
+		t.Errorf("X-Content-Type-Options = %q, want nosniff", got)
+	}
+}
+
+func TestRun_AnyResponse_CarriesSafeHeaders(t *testing.T) {
+	t.Parallel()
+	loopback := startRun(t, func(ln net.Listener) net.Listener { return ln })
+	wildcard := startRun(t, func(ln net.Listener) net.Listener { return wildcardAddrListener{ln} })
+	noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
+	tests := []safeHeadersCase{
+		{"task route", loopback, http.MethodGet, "/tasks", "", "", http.StatusUnauthorized},
+		{"created task", loopback, http.MethodPost, "/tasks", "", `{"title":"headers"}`, http.StatusCreated},
+		{"router 404", loopback, http.MethodGet, "/nope", "", "", http.StatusNotFound},
+		{"router 405", loopback, http.MethodPut, "/tasks", "", "", http.StatusMethodNotAllowed},
+		{"router redirect", loopback, http.MethodGet, "//tasks", "", "", http.StatusTemporaryRedirect},
+		{"OpenAPI document", loopback, http.MethodGet, "/openapi.yaml", "", "", http.StatusOK},
+		{"OpenAPI HEAD", loopback, http.MethodHead, "/openapi.yaml", "", "", http.StatusOK},
+		{"OpenAPI wrong method", loopback, http.MethodPost, "/openapi.yaml", "", "", http.StatusMethodNotAllowed},
+		{"host-guard rejection", loopback, http.MethodGet, "/tasks", "attacker.example", "", http.StatusMisdirectedRequest},
+		{"wider binding, any host", wildcard, http.MethodGet, "/tasks", "attacker.example", "", http.StatusUnauthorized},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			assertSafeHeaders(t, noRedirect, tt)
+		})
 	}
 }
