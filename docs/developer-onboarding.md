@@ -27,6 +27,7 @@ commits.
 - **GitHub CLI (`gh`)**, only if you open or merge pull requests.
 - **[Bruno](https://www.usebruno.com/)**, the app or the CLI, only to run the
   [end-to-end tests](#end-to-end-tests-with-bruno).
+- **[Podman](https://podman.io/)**, only to run the API [in a container](#in-a-container).
 - **A C compiler**, only for `go test -race` (the race detector needs cgo). The race
   detector supports only some platforms; check
   [its requirements](https://go.dev/doc/articles/race_detector#Requirements) for yours.
@@ -93,10 +94,11 @@ malformed header gets a 401 without a `WWW-Authenticate` challenge: RFC 9110 ask
 but there is no authentication scheme to name until real authentication replaces the header.
 Because anyone who can reach the port can act as any owner, listening beyond loopback has to
 be asked for with the `BIND_HOST` environment variable (for example `0.0.0.0`); do that only
-on a network you trust. While the listener is on a loopback address, a request whose `Host`
+on a network you trust. While the listener is on a loopback address, or `REQUIRE_LOOPBACK_HOST`
+is `true`, a request whose `Host`
 header is not `localhost` or a loopback IP gets a plain-text 421, so a web page cannot reach
-the API by pointing its own domain name at your machine (DNS rebinding). A wider binding
-accepts any `Host`. Every response carries an `X-Request-ID` header (yours if you send a valid
+the API by pointing its own domain name at your machine (DNS rebinding). Otherwise a wider
+binding accepts any `Host`. Every response carries an `X-Request-ID` header (yours if you send a valid
 one, and it is not authenticated, so use it to correlate log lines, not as proof of who
 called), and the server's log entries for that request include it as `request_id`. Logs go to
 stderr as `key=value` text. Set `LOG_LEVEL=debug` (default `info`; an unrecognized value logs a
@@ -122,6 +124,24 @@ tests in `internal/openapi` check the document's own route. The mux's own 404 an
 curl -i -X POST localhost:8080/tasks -H "X-Owner-ID: USER-7K2QXM9PZT" \
   -H "Content-Type: application/json" -d '{"title":"try it"}'
 ```
+
+### In a container
+
+The [`Dockerfile`](../Dockerfile) builds a static binary into a distroless, non-root image:
+
+```sh
+podman build -t go-task-api .
+podman run --rm -p 127.0.0.1:8080:8080 go-task-api
+```
+
+The image sets `BIND_HOST=0.0.0.0`, because a published port cannot reach a loopback
+listener inside the container. It also sets `REQUIRE_LOOPBACK_HOST=true`, which keeps the
+`Host` check described above, so call the API as `localhost` or a loopback IP. There is still
+no authentication, and a client on the network can send any `Host`, so keep the `127.0.0.1:`
+prefix on `-p`. Without it, the port is published on all of the Podman host's interfaces. To
+use another port, change only the host side of `-p` (`127.0.0.1:9000:8080`); `-e PORT=...`
+moves the listener away from the published container port. Pass other settings with `-e`,
+for example `-e LOG_LEVEL=debug`. Neither CI nor the git hooks build the image.
 
 ## Running tests
 

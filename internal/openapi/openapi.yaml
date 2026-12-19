@@ -16,8 +16,9 @@ info:
       the router's `Allow` header lists it.
     - A path that is not in canonical form, such as `//tasks`, gets a 307 to the canonical
       one. Only `GET` and `HEAD` get it as `text/html`, and only `GET` with a body.
-    - A server listening on a loopback address answers a request whose `Host` header is not
-      `localhost` or a loopback IP with a `text/plain` 421.
+    - A server listening on a loopback address, or started with `REQUIRE_LOOPBACK_HOST=true`,
+      answers a request whose `Host` header is not `localhost` or a loopback IP with a
+      `text/plain` 421.
     - A request the client has cancelled is answered 503, which no one is left to read.
 
     Every response the routes or the router write, including the ones listed above and this

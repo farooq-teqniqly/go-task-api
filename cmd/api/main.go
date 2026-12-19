@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -46,8 +47,8 @@ func main() {
 // serve does the process-level setup that depends on the environment, then hands over to
 // run: it arranges for Ctrl+C or SIGTERM to cancel a context and opens the listener on the
 // address from listenAddr. It returns when run does.
-// This part is not unit-tested because it touches the real environment; run is the tested
-// seam.
+// It touches the real environment, so only its rejection of a bad setting is unit-tested; run
+// is the tested seam.
 func serve() error {
 	level, levelErr := logLevel(os.Getenv)
 	opts := &slog.HandlerOptions{Level: level}
@@ -59,6 +60,11 @@ func serve() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	requireHost, err := requireLoopbackHost(os.Getenv)
+	if err != nil {
+		return err
+	}
+
 	addr := listenAddr(os.Getenv)
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
@@ -66,7 +72,7 @@ func serve() error {
 	}
 	slog.Info("listening", "addr", ln.Addr().String())
 
-	return run(ctx, ln, time.Now, slog.Default())
+	return run(ctx, ln, time.Now, slog.Default(), requireHost)
 }
 
 // listenAddr builds the listen address from the BIND_HOST (default 127.0.0.1) and PORT
@@ -84,6 +90,24 @@ func listenAddr(getenv func(string) string) string {
 	}
 
 	return net.JoinHostPort(host, port)
+}
+
+// requireLoopbackHost reads the REQUIRE_LOOPBACK_HOST environment variable, which keeps
+// the Host check of guardHost on when the listener is not on a loopback address. A container
+// needs that: it has to listen beyond loopback even when its port is published only on the
+// host's loopback. It defaults to false. A value that is not a boolean is an error, so a
+// typo cannot silently turn the check off.
+func requireLoopbackHost(getenv func(string) string) (bool, error) {
+	value := getenv("REQUIRE_LOOPBACK_HOST")
+	if value == "" {
+		return false, nil
+	}
+	required, err := strconv.ParseBool(value)
+	if err != nil {
+		return false, fmt.Errorf("reading REQUIRE_LOOPBACK_HOST: %w", err)
+	}
+
+	return required, nil
 }
 
 // logLevel reads the LOG_LEVEL environment variable (debug, info, warn or error, in any
@@ -128,14 +152,15 @@ func newServer(handler http.Handler) *http.Server {
 	}
 }
 
-// guardHost protects a loopback listener from DNS rebinding, where a web page points its own
+// guardHost protects the API from DNS rebinding, where a web page points its own
 // domain name at 127.0.0.1 so that the browser lets it call this API as its own origin. Such
-// a request still names that domain in its Host header, so on a loopback address anything
-// but localhost or a loopback IP gets 421. A wider binding was asked for explicitly and may
-// be reached by any name, so next is returned unwrapped.
-func guardHost(addr net.Addr, next http.Handler) http.Handler {
+// a request still names that domain in its Host header, so on a loopback address, or when
+// requireLoopbackHost is set, anything but localhost or a loopback IP gets 421. Otherwise a
+// wider binding was asked for explicitly and may be reached by any name, so next is returned
+// unwrapped.
+func guardHost(addr net.Addr, requireLoopbackHost bool, next http.Handler) http.Handler {
 	tcp, ok := addr.(*net.TCPAddr)
-	if !ok || !tcp.IP.IsLoopback() {
+	if !requireLoopbackHost && (!ok || !tcp.IP.IsLoopback()) {
 		return next
 	}
 
@@ -168,8 +193,9 @@ func isLoopbackHost(hostport string) bool {
 // stops accepting connections and lets in-flight requests finish for up to
 // shutdownTimeout. It returns nil after a clean shutdown and an error if serving or
 // shutting down fails. ctx plays the role of a CancellationToken, now is the clock handed
-// to the handler so tests can fix the time, and logger receives the access log.
-func run(ctx context.Context, ln net.Listener, now func() time.Time, logger *slog.Logger) error {
+// to the handler so tests can fix the time, logger receives the access log, and
+// requireLoopbackHost is passed to guardHost.
+func run(ctx context.Context, ln net.Listener, now func() time.Time, logger *slog.Logger, requireLoopbackHost bool) error {
 	handler, err := newHandler(now)
 	if err != nil {
 		return err
@@ -179,7 +205,7 @@ func run(ctx context.Context, ln net.Listener, now func() time.Time, logger *slo
 	// The request id comes next so a rejection still has an id, and the access log sits
 	// inside it so its entries carry that id.
 	srv := newServer(safeheaders.Middleware(requestid.Middleware(accesslog.Middleware(logger,
-		guardHost(ln.Addr(), handler)))))
+		guardHost(ln.Addr(), requireLoopbackHost, handler)))))
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- srv.Serve(ln) }()
 

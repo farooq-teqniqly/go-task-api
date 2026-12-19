@@ -5,12 +5,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -103,7 +105,7 @@ func TestRun_ContextCancelled_ServesThenShutsDownGracefully(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	done := make(chan error, 1)
-	go func() { done <- run(ctx, ln, testNow, slog.Default()) }()
+	go func() { done <- run(ctx, ln, testNow, slog.Default(), false) }()
 
 	resp, body := postTask(t, "http://"+ln.Addr().String(), "served")
 	if resp.StatusCode != http.StatusCreated {
@@ -185,27 +187,30 @@ func TestGuardHost_ListenerAndHost_ReturnsStatus(t *testing.T) {
 	wildcard := &net.TCPAddr{IP: net.IPv4zero, Port: 8080}
 
 	tests := []struct {
-		name string
-		addr net.Addr
-		host string
-		want int
+		name    string
+		addr    net.Addr
+		require bool
+		host    string
+		want    int
 	}{
-		{"loopback address with port", loopback, "127.0.0.1:8080", http.StatusOK},
-		{"localhost in any case", loopback, "LocalHost:8080", http.StatusOK},
-		{"localhost without port", loopback, "localhost", http.StatusOK},
-		{"ipv6 loopback with port", loopback, "[::1]:8080", http.StatusOK},
-		{"ipv6 loopback without port", loopback, "[::1]", http.StatusOK},
-		{"foreign name", loopback, "attacker.example:8080", http.StatusMisdirectedRequest},
-		{"name that only starts like localhost", loopback, "localhost.attacker.example", http.StatusMisdirectedRequest},
-		{"non-loopback address", loopback, "192.0.2.1:8080", http.StatusMisdirectedRequest},
-		{"no host", loopback, "", http.StatusMisdirectedRequest},
-		{"wider binding accepts any name", wildcard, "api.example:8080", http.StatusOK},
+		{"loopback address with port", loopback, false, "127.0.0.1:8080", http.StatusOK},
+		{"localhost in any case", loopback, false, "LocalHost:8080", http.StatusOK},
+		{"localhost without port", loopback, false, "localhost", http.StatusOK},
+		{"ipv6 loopback with port", loopback, false, "[::1]:8080", http.StatusOK},
+		{"ipv6 loopback without port", loopback, false, "[::1]", http.StatusOK},
+		{"foreign name", loopback, false, "attacker.example:8080", http.StatusMisdirectedRequest},
+		{"name that only starts like localhost", loopback, false, "localhost.attacker.example", http.StatusMisdirectedRequest},
+		{"non-loopback address", loopback, false, "192.0.2.1:8080", http.StatusMisdirectedRequest},
+		{"no host", loopback, false, "", http.StatusMisdirectedRequest},
+		{"wider binding accepts any name", wildcard, false, "api.example:8080", http.StatusOK},
+		{"required check rejects a foreign name on a wider binding", wildcard, true, "attacker.example:8080", http.StatusMisdirectedRequest},
+		{"required check accepts localhost on a wider binding", wildcard, true, "localhost:8080", http.StatusOK},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			h := guardHost(tt.addr, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+			h := guardHost(tt.addr, tt.require, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 			req := httptest.NewRequest(http.MethodGet, "/tasks", nil)
 			req.Host = tt.host
 			rec := httptest.NewRecorder()
@@ -227,7 +232,7 @@ func TestRun_LoopbackListenerForeignHost_Rejects(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- run(ctx, ln, testNow, slog.Default()) }()
+	go func() { done <- run(ctx, ln, testNow, slog.Default(), false) }()
 	t.Cleanup(func() {
 		cancel()
 		<-done
@@ -273,7 +278,7 @@ func TestRun_CancelledWithRequestInFlight_LetsItFinish(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	done := make(chan error, 1)
-	go func() { done <- run(ctx, ln, testNow, slog.Default()) }()
+	go func() { done <- run(ctx, ln, testNow, slog.Default(), false) }()
 	conn, err := net.Dial("tcp", ln.Addr().String())
 	if err != nil {
 		t.Fatalf("dial: %v", err)
@@ -325,7 +330,7 @@ func TestRun_Requests_AnswerWithRequestID(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- run(ctx, ln, testNow, slog.Default()) }()
+	go func() { done <- run(ctx, ln, testNow, slog.Default(), false) }()
 	t.Cleanup(func() {
 		cancel()
 		<-done
@@ -432,7 +437,7 @@ func TestRun_Requests_AreAccessLoggedWithRequestID(t *testing.T) {
 	logger := slog.New(requestid.NewLogHandler(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- run(ctx, ln, testNow, logger) }()
+	go func() { done <- run(ctx, ln, testNow, logger, false) }()
 	t.Cleanup(func() {
 		cancel()
 		<-done
@@ -489,7 +494,7 @@ func startRun(t *testing.T, wrap func(net.Listener) net.Listener) string {
 	addr := ln.Addr().String()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- run(ctx, wrap(ln), testNow, slog.Default()) }()
+	go func() { done <- run(ctx, wrap(ln), testNow, slog.Default(), false) }()
 	t.Cleanup(func() {
 		cancel()
 		<-done
@@ -564,5 +569,87 @@ func TestRun_AnyResponse_CarriesSafeHeaders(t *testing.T) {
 
 			assertSafeHeaders(t, noRedirect, tt)
 		})
+	}
+}
+
+// wildcardListener reports a wildcard address while accepting on loopback, so a test can
+// exercise a wider binding without opening a port to the network.
+type wildcardListener struct{ net.Listener }
+
+func (wildcardListener) Addr() net.Addr { return &net.TCPAddr{IP: net.IPv4zero} }
+
+func TestRun_RequiredHostCheckOnWiderBinding_RejectsForeignHost(t *testing.T) {
+	t.Parallel()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- run(ctx, wildcardListener{ln}, testNow, slog.Default(), true) }()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	req, err := http.NewRequest(http.MethodGet, "http://"+ln.Addr().String()+"/tasks", nil)
+	if err != nil {
+		t.Fatalf("building request: %v", err)
+	}
+	req.Host = "attacker.example"
+	req.Header.Set("X-Owner-ID", testOwner)
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("GET /tasks: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusMisdirectedRequest {
+		t.Errorf("status = %d, want 421", resp.StatusCode)
+	}
+}
+
+func TestRequireLoopbackHost_Environment_ReturnsSetting(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		value   string
+		want    bool
+		wantErr bool
+	}{
+		{"unset is off", "", false, false},
+		{"true is on", "true", true, false},
+		{"one is on", "1", true, false},
+		{"false is off", "false", false, false},
+		{"unrecognized value is an error", "yes please", false, true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			env := map[string]string{"REQUIRE_LOOPBACK_HOST": tt.value}
+
+			got, err := requireLoopbackHost(func(key string) string { return env[key] })
+
+			if got != tt.want || (err != nil) != tt.wantErr {
+				t.Errorf("requireLoopbackHost() = %v, %v; want %v, error %v", got, err, tt.want, tt.wantErr)
+			}
+		})
+	}
+}
+
+// Not parallel: it sets environment variables, and serve replaces the default logger.
+func TestServe_InvalidRequireLoopbackHost_ReturnsErrorBeforeListening(t *testing.T) {
+	logger := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(logger) })
+	t.Setenv("REQUIRE_LOOPBACK_HOST", "yes please")
+	// An unusable port, so a serve that skipped the check would fail instead of blocking.
+	t.Setenv("PORT", "not-a-port")
+
+	err := serve()
+
+	if !errors.Is(err, strconv.ErrSyntax) {
+		t.Errorf("serve() error = %v, want %v", err, strconv.ErrSyntax)
 	}
 }

@@ -1,0 +1,9 @@
+# Allow list: only what the Dockerfile copies is sent to the build.
+*
+!go.mod
+!go.sum
+!cmd
+!internal
+# Not build inputs, though the two lines above re-include them.
+**/*_test.go
+**/.env*
