@@ -19,6 +19,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      commit: ${{ steps.source.outputs.commit }}
 
     steps:
       - name: Checkout code
@@ -28,8 +30,10 @@ jobs:
           persist-credentials: false
 
       - name: Validate the tag
+        id: source
         run: |
-          pattern='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$'
+          id='(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)'
+          pattern='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-'"${id}"'(\.'"${id}"')*)?$'
           if ! [[ "$GITHUB_REF_NAME" =~ $pattern ]]; then
             echo "::error::Tag $GITHUB_REF_NAME is not vMAJOR.MINOR.PATCH."
             exit 1
@@ -39,6 +43,7 @@ jobs:
             echo "::error::Tag $GITHUB_REF_NAME is not on main."
             exit 1
           fi
+          echo "commit=$(git rev-parse HEAD)" >>"$GITHUB_OUTPUT"
 
       - name: Set up Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -109,7 +114,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          BUILT_COMMIT: ${{ needs.publish.outputs.commit }}
         run: |
+          # --verify-tag checks only that the name exists, not that the tag has not moved.
+          tagged=$(gh api "repos/$GH_REPO/commits/tags/$GITHUB_REF_NAME" --jq .sha)
+          if [ "$tagged" != "$BUILT_COMMIT" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME is at $tagged; the image was built from $BUILT_COMMIT."
+            exit 1
+          fi
           if lookup=$(gh release view "$GITHUB_REF_NAME" 2>&1); then
             echo "Release $GITHUB_REF_NAME already exists."
           elif echo "$lookup" | grep -qi "release not found"; then
