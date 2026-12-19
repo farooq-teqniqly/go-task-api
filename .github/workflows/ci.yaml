@@ -45,6 +45,8 @@ jobs:
               - "**/testdata/**"
               - "bruno/**"
               - "internal/openapi/openapi.yaml"
+              - "Dockerfile"
+              - ".dockerignore"
               - ".github/workflows/**"
               - ".githooks/**"
               - "sonar-project.properties"
@@ -181,14 +183,6 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Setup Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          # build saves the cache under the same key, with the race and coverage artifacts.
-          # This job finishes first and would take the key with a smaller cache.
-          cache: false
-
       - name: Setup Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -197,20 +191,30 @@ jobs:
       - name: Install Bruno CLI
         run: npm install --global --ignore-scripts "@usebruno/cli@${BRUNO_CLI_VERSION}"
 
-      - name: Build the API
-        run: go build -o "$RUNNER_TEMP/api" ./cmd/api
+      # Podman, as for local use; the runner image ships it.
+      - name: Build the container image
+        run: podman build --tag go-task-api .
 
-      # One step, so the server lives exactly as long as the collection run. `go run` is
-      # avoided because killing it can leave the compiled server running.
-      - name: Run the Bruno collection against the API
+      # Published on loopback only, because the API has no authentication. Retries cover all
+      # errors: before the server listens, the published port can reset a connection rather
+      # than refuse it.
+      - name: Run the Bruno collection against the container
         run: |
-          "$RUNNER_TEMP/api" > "$RUNNER_TEMP/api.log" 2>&1 &
-          api_pid=$!
-          trap 'kill "$api_pid" 2>/dev/null || true; cat "$RUNNER_TEMP/api.log"' EXIT
+          podman run --detach --name api --publish 127.0.0.1:8080:8080 go-task-api
+          trap 'podman logs api' EXIT
 
           curl --silent --show-error --fail --output /dev/null \
-            --retry 30 --retry-delay 1 --retry-connrefused \
+            --retry 30 --retry-delay 1 --retry-all-errors \
             http://127.0.0.1:8080/openapi.yaml
+
+          # Bruno sends only loopback Host headers, so it cannot tell whether the image still
+          # turns on the check that stops DNS rebinding.
+          status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+            --header 'Host: evil.example' http://127.0.0.1:8080/openapi.yaml)
+          if [ "$status" != 421 ]; then
+            echo "A foreign Host got ${status}, want 421." >&2
+            exit 1
+          fi
 
           cd bruno
           bru run --env local
