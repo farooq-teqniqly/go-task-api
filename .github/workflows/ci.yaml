@@ -207,6 +207,15 @@ jobs:
             --retry 30 --retry-delay 1 --retry-all-errors \
             http://127.0.0.1:8080/openapi.yaml
 
+          # Bruno sends only loopback Host headers, so it cannot tell whether the image still
+          # turns on the check that stops DNS rebinding.
+          status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+            --header 'Host: evil.example' http://127.0.0.1:8080/openapi.yaml)
+          if [ "$status" != 421 ]; then
+            echo "A foreign Host got ${status}, want 421." >&2
+            exit 1
+          fi
+
           cd bruno
           bru run --env local
 

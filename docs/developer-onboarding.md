@@ -141,8 +141,9 @@ no authentication, and a client on the network can send any `Host`, so keep the 
 prefix on `-p`. Without it, the port is published on all of the Podman host's interfaces. To
 use another port, change only the host side of `-p` (`127.0.0.1:9000:8080`); `-e PORT=...`
 moves the listener away from the published container port. Pass other settings with `-e`,
-for example `-e LOG_LEVEL=debug`. CI's [`e2e` job](#continuous-integration) builds the image and runs the Bruno collection
-against it; the git hooks do not build it.
+for example `-e LOG_LEVEL=debug`. CI's [`e2e` job](#continuous-integration) builds the image,
+checks that a foreign `Host` gets 421, and runs the Bruno collection against it; the git hooks
+do not build it.
 
 ## Running tests
 
@@ -275,7 +276,7 @@ instead.
 | `changes` | On pull requests, detects whether anything that can affect the build changed |
 | `build` | `gofmt -l`, `go vet`, `go build`, `go test` with the race detector and coverage |
 | `analyze` | After `build` passes, sends the sources and coverage to SonarQube Cloud on a separate runner and waits for the quality gate |
-| `e2e` | Builds the [container image](#in-a-container) with Podman, starts it, then runs the [Bruno collection](#end-to-end-tests-with-bruno) against it |
+| `e2e` | Builds the [container image](#in-a-container) with Podman, starts it, checks that a foreign `Host` gets 421, then runs the [Bruno collection](#end-to-end-tests-with-bruno) against it |
 | `workflow-lint` | `actionlint` on the workflows and `shellcheck` on `.githooks/` |
 
 Notes:
