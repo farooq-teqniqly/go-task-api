@@ -16,4 +16,8 @@ tests {
     expect(res.getHeader("content-type")).to.equal("application/yaml");
     expect(res.body).to.match(/^openapi:/m);
   });
+
+  test("answers with a generated X-Request-ID", function () {
+    expect(res.getHeader("x-request-id")).to.match(/^[A-Z2-7]{26}$/);
+  });
 }

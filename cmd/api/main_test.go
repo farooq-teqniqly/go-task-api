@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -315,5 +316,91 @@ func TestRun_CancelledWithRequestInFlight_LetsItFinish(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("run() did not return")
+	}
+}
+
+func TestRun_Requests_AnswerWithRequestID(t *testing.T) {
+	t.Parallel()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- run(ctx, ln, testNow) }()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+
+	tests := []struct {
+		name     string
+		host     string
+		sent     string
+		wantCode int
+		wantID   string
+	}{
+		{"generated for a served request", "", "", http.StatusUnauthorized, ""},
+		{"caller's id is echoed", "", "client-id-42", http.StatusUnauthorized, "client-id-42"},
+		{"present on a host-guard rejection", "attacker.example", "", http.StatusMisdirectedRequest, ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			req, err := http.NewRequest(http.MethodGet, "http://"+ln.Addr().String()+"/tasks", nil)
+			if err != nil {
+				t.Fatalf("building request: %v", err)
+			}
+			if tt.host != "" {
+				req.Host = tt.host
+			}
+			if tt.sent != "" {
+				req.Header.Set("X-Request-ID", tt.sent)
+			}
+
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatalf("GET /tasks: %v", err)
+			}
+			defer resp.Body.Close()
+
+			if resp.StatusCode != tt.wantCode {
+				t.Errorf("status = %d, want %d", resp.StatusCode, tt.wantCode)
+			}
+			got := resp.Header.Get("X-Request-ID")
+			if got == "" || (tt.wantID != "" && got != tt.wantID) {
+				t.Errorf("X-Request-ID = %q, want %q (any non-empty id if blank)", got, tt.wantID)
+			}
+		})
+	}
+}
+
+func TestLogLevel_Environment_ReturnsLevel(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		value string
+		want  slog.Level
+	}{
+		{"unset defaults to info", "", slog.LevelInfo},
+		{"debug", "debug", slog.LevelDebug},
+		{"case is ignored", "DEBUG", slog.LevelDebug},
+		{"warn", "warn", slog.LevelWarn},
+		{"error", "error", slog.LevelError},
+		{"unknown falls back to info", "chatty", slog.LevelInfo},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := logLevel(func(string) string { return tt.value })
+
+			if got != tt.want {
+				t.Errorf("logLevel(%q) = %v, want %v", tt.value, got, tt.want)
+			}
+		})
 	}
 }

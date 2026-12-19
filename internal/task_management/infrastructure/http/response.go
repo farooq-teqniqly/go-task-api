@@ -12,12 +12,12 @@ import (
 	nethttp "net/http"
 )
 
-func writeJSON(w nethttp.ResponseWriter, status int, body any) {
+func writeJSON(w nethttp.ResponseWriter, r *nethttp.Request, status int, body any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 
 	if err := json.NewEncoder(w).Encode(body); err != nil {
-		slog.Warn("writing response body", "error", err)
+		slog.WarnContext(r.Context(), "writing response body", "error", err)
 	}
 }
 

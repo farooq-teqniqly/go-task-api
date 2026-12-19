@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/farooq-teqniqly/go-task-api/internal/openapi"
+	"github.com/farooq-teqniqly/go-task-api/internal/shared_kernel/accesslog"
+	"github.com/farooq-teqniqly/go-task-api/internal/shared_kernel/requestid"
 	taskhttp "github.com/farooq-teqniqly/go-task-api/internal/task_management/infrastructure/http"
 	"github.com/farooq-teqniqly/go-task-api/internal/task_management/infrastructure/in_memory"
 )
@@ -46,6 +48,9 @@ func main() {
 // This part is not unit-tested because it touches the real environment; run is the tested
 // seam.
 func serve() error {
+	opts := &slog.HandlerOptions{Level: logLevel(os.Getenv)}
+	slog.SetDefault(slog.New(requestid.NewLogHandler(slog.NewTextHandler(os.Stderr, opts))))
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -74,6 +79,18 @@ func listenAddr(getenv func(string) string) string {
 	}
 
 	return net.JoinHostPort(host, port)
+}
+
+// logLevel reads the LOG_LEVEL environment variable (debug, info, warn or error, in any
+// case). It defaults to info, also for a value it does not recognize, so a typo cannot
+// silence the logs. At debug, every request is logged.
+func logLevel(getenv func(string) string) slog.Level {
+	var level slog.Level
+	if err := level.UnmarshalText([]byte(getenv("LOG_LEVEL"))); err != nil {
+		return slog.LevelInfo
+	}
+
+	return level
 }
 
 // newHandler is the composition root, like service registration in Program.cs. It creates
@@ -138,7 +155,7 @@ func isLoopbackHost(hostport string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// run builds the handler and serves requests on ln until ctx is cancelled, then shuts
+// run builds the handler, wraps it in the request id and host guards, and serves requests on ln until ctx is cancelled, then shuts
 // down gracefully: the server stops accepting connections and lets in-flight requests
 // finish for up to shutdownTimeout. It returns nil after a clean shutdown and an error if
 // serving or shutting down fails. ctx plays the role of a CancellationToken, and now is
@@ -149,7 +166,9 @@ func run(ctx context.Context, ln net.Listener, now func() time.Time) error {
 		return err
 	}
 
-	srv := newServer(guardHost(ln.Addr(), handler))
+	// The request id middleware is outermost so that even a host-guard rejection has an id,
+	// and the access log sits inside it so its entries carry that id.
+	srv := newServer(requestid.Middleware(accesslog.Middleware(slog.Default(), guardHost(ln.Addr(), handler))))
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- srv.Serve(ln) }()
 

@@ -93,7 +93,7 @@ func writeProblem(w nethttp.ResponseWriter, r *nethttp.Request, status int, deta
 		Instance: r.URL.EscapedPath(),
 	}
 	if err := json.NewEncoder(w).Encode(body); err != nil {
-		slog.Warn("writing problem body", "error", err)
+		slog.WarnContext(r.Context(), "writing problem body", "error", err)
 	}
 }
 
@@ -104,7 +104,7 @@ func writeProblem(w nethttp.ResponseWriter, r *nethttp.Request, status int, deta
 func fail(w nethttp.ResponseWriter, r *nethttp.Request, err error) {
 	// Both must hold: a store that cancels its own work while the request is live is a fault.
 	if errors.Is(err, context.Canceled) && errors.Is(r.Context().Err(), context.Canceled) {
-		slog.Info("request cancelled", "method", r.Method, "path", r.URL.Path)
+		slog.InfoContext(r.Context(), "request cancelled", "method", r.Method, "path", r.URL.Path)
 		writeProblem(w, r, nethttp.StatusServiceUnavailable, "the request was cancelled")
 		return
 	}
@@ -116,6 +116,6 @@ func fail(w nethttp.ResponseWriter, r *nethttp.Request, err error) {
 		}
 	}
 
-	slog.Error("request failed", "method", r.Method, "path", r.URL.Path, "error", err)
+	slog.ErrorContext(r.Context(), "request failed", "method", r.Method, "path", r.URL.Path, "error", err)
 	writeProblem(w, r, nethttp.StatusInternalServerError, internalDetail)
 }

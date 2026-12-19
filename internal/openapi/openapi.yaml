@@ -22,6 +22,11 @@ info:
 
     Every response from a route or the router is sent with `Cache-Control: no-store` and
     `X-Content-Type-Options: nosniff`.
+
+    Every response, including the ones listed above, carries an `X-Request-ID` header. A
+    client may send its own in the request, 1 to 128 characters from letters, digits, `.`,
+    `_` and `-`; the server keeps it. A missing or invalid one is replaced with a generated
+    id. The id is in the server's logs for the request, so quote it when reporting a problem.
 servers:
   - url: /
 paths:
@@ -40,6 +45,7 @@ paths:
   /tasks:
     parameters:
       - $ref: "#/components/parameters/OwnerID"
+      - $ref: "#/components/parameters/RequestID"
     post:
       operationId: createTask
       summary: Create a task
@@ -98,6 +104,7 @@ paths:
     parameters:
       - $ref: "#/components/parameters/OwnerID"
       - $ref: "#/components/parameters/TaskID"
+      - $ref: "#/components/parameters/RequestID"
     get:
       operationId: getTask
       summary: Get a task
@@ -130,6 +137,7 @@ paths:
     parameters:
       - $ref: "#/components/parameters/OwnerID"
       - $ref: "#/components/parameters/TaskID"
+      - $ref: "#/components/parameters/RequestID"
     post:
       operationId: completeTask
       summary: Mark a task done
@@ -149,6 +157,7 @@ paths:
     parameters:
       - $ref: "#/components/parameters/OwnerID"
       - $ref: "#/components/parameters/TaskID"
+      - $ref: "#/components/parameters/RequestID"
     post:
       operationId: reopenTask
       summary: Mark a task open again
@@ -166,6 +175,16 @@ paths:
           $ref: "#/components/responses/InternalServerError"
 components:
   parameters:
+    RequestID:
+      name: X-Request-ID
+      in: header
+      required: false
+      description: |
+        An id for this request. The response echoes it in `X-Request-ID`. A missing or
+        invalid value is replaced with a generated id.
+      schema:
+        type: string
+        pattern: "^[A-Za-z0-9._-]{1,128}$"
     OwnerID:
       name: X-Owner-ID
       in: header
