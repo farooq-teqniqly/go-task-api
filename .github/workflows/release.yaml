@@ -127,14 +127,21 @@ jobs:
             exit 1
           fi
 
+      # The version tag goes last: until it exists, a re-run can finish a failed push.
       - name: Push the tested image
         env:
           TAGS: ${{ steps.meta.outputs.tags }}
         run: |
-          while IFS= read -r tag; do
+          version="ghcr.io/${GITHUB_REPOSITORY}:${GITHUB_REF_NAME#v}"
+          push() {
+            local tag=$1
             docker tag go-task-api:smoke "$tag"
             docker push "$tag"
+          }
+          while IFS= read -r tag; do
+            if [ "$tag" != "$version" ]; then push "$tag"; fi
           done <<<"$TAGS"
+          push "$version"
 
   create-release:
     needs: publish

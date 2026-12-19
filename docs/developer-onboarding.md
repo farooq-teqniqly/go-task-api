@@ -340,7 +340,8 @@ release fails:
 - Before the push (tag check, build, smoke test): re-run it if the cause was transient.
   Otherwise fix it on `main`, delete the tag (`git push --delete origin v0.1.0` and
   `git tag -d v0.1.0`), and tag again. A leftover higher tag stops `latest` from moving.
-- During the push: if the version tag was published, release the next patch version.
+- During the push: choose **Re-run failed jobs**. The version tag is pushed last, so it is
+  normally still free. If the run says the image exists, release the next patch version.
 - In `create-release`: choose **Re-run failed jobs**. **Re-run all jobs** fails because the
   image exists.
 
