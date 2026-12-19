@@ -61,6 +61,8 @@ internal/openapi/                hand-written OpenAPI description of the HTTP AP
 internal/archtest/               tests that enforce the architecture's import rules
 internal/shared_kernel/          technical building blocks shared by all contexts
   domainid/                      PREFIX-BODY Crockford base32 ids, e.g. TASK-7K2QXM9PZT
+  requestid/                     X-Request-ID middleware, context accessors, slog handler
+  accesslog/                     Debug-level one-line-per-request log
 ```
 
 Current bounded contexts: `task_management` and `user_management`. Dependencies point
@@ -71,7 +73,7 @@ Underscores in package names (`task_management`, `in_memory`) are intentional. S
 `CLAUDE-baseline.md`.
 
 The `task_management` context is implemented end to end: domain, in-memory repository,
-and HTTP handler, wired in `cmd/api/main.go`. `shared_kernel/domainid` is implemented and
+and HTTP handler, wired in `cmd/api/main.go`. `shared_kernel/domainid`, `requestid` and `accesslog` are implemented and
 tested too. The `user_management` files are still placeholders and are not wired in.
 
 For the architecture behind this layout (its style, the characteristics it favors, and the
@@ -93,7 +95,12 @@ be asked for with the `BIND_HOST` environment variable (for example `0.0.0.0`); 
 on a network you trust. While the listener is on a loopback address, a request whose `Host`
 header is not `localhost` or a loopback IP gets a plain-text 421, so a web page cannot reach
 the API by pointing its own domain name at your machine (DNS rebinding). A wider binding
-accepts any `Host`. Task routes are registered in
+accepts any `Host`. Every response carries an `X-Request-ID` header (yours if you send a valid
+one, and it is not authenticated, so use it to correlate log lines, not as proof of who
+called), and the server's log entries for that request include it as `request_id`. Logs go to
+stderr as `key=value` text. Set `LOG_LEVEL=debug` (default `info`; an unrecognized value logs a
+warning and uses `info`) to log every request with its id, status and duration:
+`LOG_LEVEL=debug go run ./cmd/api`. Task routes are registered in
 [`task_handler.go`](../internal/task_management/infrastructure/http/task_handler.go), and
 [`openapi.Mount`](../internal/openapi/openapi.go) serves the OpenAPI document. Errors
 from the task handlers are RFC 9457 `application/problem+json` responses; an unknown path or

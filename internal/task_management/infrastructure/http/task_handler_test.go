@@ -17,6 +17,7 @@ import (
 	"testing/iotest"
 	"time"
 
+	"github.com/farooq-teqniqly/go-task-api/internal/shared_kernel/requestid"
 	"github.com/farooq-teqniqly/go-task-api/internal/task_management/domain"
 	"github.com/farooq-teqniqly/go-task-api/internal/task_management/infrastructure/in_memory"
 
@@ -918,5 +919,25 @@ func TestTaskHandler_Create_RejectedBody_ReturnsProblemAndStoresNothing(t *testi
 				t.Errorf("tasks after rejected create = %s, want []", list.Body)
 			}
 		})
+	}
+}
+
+// Not parallel: it swaps the process-wide default logger.
+func TestTaskHandler_UnexpectedFailure_LogsTheRequestID(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(requestid.NewLogHandler(slog.NewTextHandler(&logs, nil))))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	repo := &failingRepository{TaskRepository: in_memory.NewTaskRepository(), listErr: errors.New("store down")}
+	h := newRoutes(t, repo, func() time.Time { return fixedNow })
+	req := httptest.NewRequest(http.MethodGet, "/tasks", nil)
+	req.Header.Set(requestid.Header, "req-123")
+	req.Header.Set("X-Owner-ID", ownerA)
+	rec := httptest.NewRecorder()
+
+	h.ServeHTTP(rec, req)
+
+	if got := logs.String(); !strings.Contains(got, "level=ERROR") || !strings.Contains(got, "request_id=req-123") {
+		t.Errorf("logs = %q, want an ERROR entry with request_id=req-123", got)
 	}
 }

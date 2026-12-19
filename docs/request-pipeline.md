@@ -15,9 +15,10 @@ until you see the whole path.
 | Function | Job | Tested by |
 |---|---|---|
 | `main` | Calls `serve`, logs and exits non-zero on error | Not unit-tested; checked by hand |
-| `serve` | Opens the listener and arranges for Ctrl+C to cancel a context | Not unit-tested; checked by hand |
+| `logLevel` | Reads `LOG_LEVEL` (default `info`; an unknown value is reported so `serve` can warn) | `TestLogLevel_...` |
+| `serve` | Installs the logger that adds the request id, opens the listener, and arranges for Ctrl+C to cancel a context | Not unit-tested; checked by hand |
 | `listenAddr` | Builds the listen address from `BIND_HOST` and `PORT` | `TestListenAddr_...` |
-| `run` | Builds the handler, serves until the context is cancelled, then shuts down | `TestRun_...` |
+| `run` | Builds the handler, wraps it in `requestid.Middleware` (outermost), `accesslog.Middleware` and `guardHost`, serves until the context is cancelled, then shuts down | `TestRun_...`, including access-log wiring |
 | `guardHost` | On a loopback listener, rejects a foreign `Host` header | `TestGuardHost_...`, `TestRun_...` |
 | `newServer` | Sets the server's timeouts | `TestNewServer_...` |
 | `newHandler` | Wires the repository, handler, routes and OpenAPI document (the composition root) | `TestNewHandler_...` |
@@ -58,6 +59,8 @@ input, call the domain, call the repository, write a response.
 sequenceDiagram
     participant Client
     participant Server as http.Server
+    participant ReqID as requestid.Middleware
+    participant Log as accesslog.Middleware
     participant Headers as withSafeHeaders
     participant Mux as ServeMux
     participant Handler as TaskHandler.create
@@ -67,8 +70,11 @@ sequenceDiagram
 
     Client->>Server: POST /tasks with X-Owner-ID header and JSON body
     Note over Server: each request runs on its own goroutine
-    Note over Server,Headers: guardHost (loopback listener only) answers a foreign Host with 421
-    Server->>Headers: ServeHTTP(w, r)
+    Server->>ReqID: ServeHTTP(w, r)
+    ReqID->>ReqID: keep a valid X-Request-ID or generate one, set it on the response and in ctx
+    ReqID->>Log: ServeHTTP(w, r)
+    Note over Log,Headers: guardHost (loopback listener only) answers a foreign Host with 421
+    Log->>Headers: ServeHTTP(w, r)
     Headers->>Headers: set Cache-Control and X-Content-Type-Options
     Headers->>Mux: ServeHTTP(w, r)
     alt no route matches
@@ -94,6 +100,10 @@ Things to notice:
 - **Headers before body.** `withSafeHeaders` sets its headers before the mux runs. The
   response writers (`writeJSON`, `writeProblem`) set `Content-Type`, then call
   `WriteHeader`, then write the body. Headers set after `WriteHeader` are ignored.
+- **The request id is set before anything can fail.** `requestid.Middleware` is the
+  outermost wrapper, so every response has an `X-Request-ID`, even a 421 or a router 404.
+  The id travels in `r.Context()`. Log with the `*Context` methods (`slog.ErrorContext(ctx,
+  ...)`); a plain `slog.Error` has no context, so it logs without the id.
 - **Errors are values, not exceptions.** Each step returns an `error` and the handler
   passes it to `fail`. Nothing unwinds the stack. A handler that forgets to `return` after
   `fail` would keep running and write a second response.
@@ -112,6 +122,8 @@ Things to notice:
 | `ServeMux` | Endpoint routing |
 | `guardHost` | Host Filtering middleware (`AllowedHosts`), limited here to loopback listeners |
 | `openapi.Mount` | `app.MapOpenApi()`, except the document is written by hand and embedded in the binary |
+| `accesslog.Middleware` | `UseHttpLogging` or Serilog's `UseSerilogRequestLogging`, logging at Debug instead of Information |
+| `requestid.Middleware` and `requestid.NewLogHandler` | Middleware that sets `HttpContext.TraceIdentifier`, plus a logging scope that adds it to every `ILogger` entry |
 | `withSafeHeaders` | A middleware registered with `app.Use(...)`, written by hand as a function that wraps a handler |
 | `TaskHandler.create` and friends | Minimal API endpoint or controller action |
 | `fail` and `problemRules` | `UseExceptionHandler` plus `ProblemDetails`, except nothing throws, so every handler calls it explicitly |

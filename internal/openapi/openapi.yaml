@@ -22,10 +22,17 @@ info:
 
     Every response from a route or the router is sent with `Cache-Control: no-store` and
     `X-Content-Type-Options: nosniff`.
+
+    Every response, including the ones listed above, carries an `X-Request-ID` header. A
+    client may send its own in the request, 1 to 128 characters from letters, digits, `.`,
+    `_` and `-`; the server keeps it. A missing or invalid one is replaced with a generated
+    id. The id is in the server's logs for the request, so quote it when reporting a problem.
 servers:
   - url: /
 paths:
   /openapi.yaml:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
     get:
       operationId: getOpenAPIDocument
       summary: Get this document
@@ -33,6 +40,9 @@ paths:
       responses:
         "200":
           description: This OpenAPI document.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
           content:
             application/yaml:
               schema:
@@ -40,6 +50,7 @@ paths:
   /tasks:
     parameters:
       - $ref: "#/components/parameters/OwnerID"
+      - $ref: "#/components/parameters/RequestID"
     post:
       operationId: createTask
       summary: Create a task
@@ -58,6 +69,8 @@ paths:
         "201":
           description: The new, open task.
           headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
             Location:
               required: true
               description: Path of the new task.
@@ -84,6 +97,9 @@ paths:
       responses:
         "200":
           description: The owner's tasks in creation order, possibly none.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
           content:
             application/json:
               schema:
@@ -98,6 +114,7 @@ paths:
     parameters:
       - $ref: "#/components/parameters/OwnerID"
       - $ref: "#/components/parameters/TaskID"
+      - $ref: "#/components/parameters/RequestID"
     get:
       operationId: getTask
       summary: Get a task
@@ -118,6 +135,9 @@ paths:
       responses:
         "204":
           description: The task was deleted. There is no body.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -130,6 +150,7 @@ paths:
     parameters:
       - $ref: "#/components/parameters/OwnerID"
       - $ref: "#/components/parameters/TaskID"
+      - $ref: "#/components/parameters/RequestID"
     post:
       operationId: completeTask
       summary: Mark a task done
@@ -149,6 +170,7 @@ paths:
     parameters:
       - $ref: "#/components/parameters/OwnerID"
       - $ref: "#/components/parameters/TaskID"
+      - $ref: "#/components/parameters/RequestID"
     post:
       operationId: reopenTask
       summary: Mark a task open again
@@ -165,7 +187,24 @@ paths:
         "500":
           $ref: "#/components/responses/InternalServerError"
 components:
+  headers:
+    RequestID:
+      description: The id of this request, also in the server's logs for it.
+      required: true
+      schema:
+        type: string
+        pattern: "^[A-Za-z0-9._-]{1,128}$"
   parameters:
+    RequestID:
+      name: X-Request-ID
+      in: header
+      required: false
+      description: |
+        An id for this request. The response echoes it in `X-Request-ID`. A missing or
+        invalid value is replaced with a generated id.
+      schema:
+        type: string
+        pattern: "^[A-Za-z0-9._-]{1,128}$"
     OwnerID:
       name: X-Owner-ID
       in: header

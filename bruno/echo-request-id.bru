@@ -1,0 +1,23 @@
+meta {
+  name: Echo request id
+  type: http
+  seq: 13
+}
+
+get {
+  url: {{baseUrl}}/tasks
+  body: none
+  auth: none
+}
+
+headers {
+  X-Owner-ID: {{ownerId}}
+  X-Request-ID: bruno-request-id-1
+}
+
+tests {
+  test("echoes the X-Request-ID the caller sent", function () {
+    expect(res.status).to.equal(200);
+    expect(res.getHeader("x-request-id")).to.equal("bruno-request-id-1");
+  });
+}

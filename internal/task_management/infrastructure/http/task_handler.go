@@ -89,7 +89,7 @@ func (h *TaskHandler) create(w nethttp.ResponseWriter, r *nethttp.Request) {
 	}
 
 	w.Header().Set("Location", "/tasks/"+task.ID().String())
-	writeJSON(w, nethttp.StatusCreated, toTaskResponse(task))
+	writeJSON(w, r, nethttp.StatusCreated, toTaskResponse(task))
 }
 
 // get serves GET /tasks/{id}. It returns 200 with the task, 400 if the id is malformed, 401
@@ -108,7 +108,7 @@ func (h *TaskHandler) get(w nethttp.ResponseWriter, r *nethttp.Request) {
 		return
 	}
 
-	writeJSON(w, nethttp.StatusOK, toTaskResponse(task))
+	writeJSON(w, r, nethttp.StatusOK, toTaskResponse(task))
 }
 
 // list serves GET /tasks. It returns 200 with the owner's tasks in creation order, or an
@@ -127,7 +127,7 @@ func (h *TaskHandler) list(w nethttp.ResponseWriter, r *nethttp.Request) {
 		return
 	}
 
-	writeJSON(w, nethttp.StatusOK, toTaskResponses(tasks))
+	writeJSON(w, r, nethttp.StatusOK, toTaskResponses(tasks))
 }
 
 func ownerFrom(r *nethttp.Request) (domain.OwnerID, error) {
@@ -178,7 +178,7 @@ func (h *TaskHandler) transition(act func(*domain.Task, time.Time)) nethttp.Hand
 			}
 		}
 
-		writeJSON(w, nethttp.StatusOK, toTaskResponse(task))
+		writeJSON(w, r, nethttp.StatusOK, toTaskResponse(task))
 	}
 }
 

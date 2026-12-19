@@ -45,6 +45,9 @@ domain concepts. Keep it small: a type that belongs to one context lives in that
   reserved for `user_management` user ids, and `task_management`'s `OwnerID` parses it
   today ahead of that context's `UserID`. When `UserID` is added, it must use the same
   prefix.
+- `shared_kernel/requestid` -- `X-Request-ID` middleware, context accessors, and the slog
+  handler that adds `request_id` to log entries; `shared_kernel/accesslog` -- the Debug-level
+  access log. Both are wired in `run`; see [`docs/request-pipeline.md`](docs/request-pipeline.md).
 
 ## Project-specific rules
 

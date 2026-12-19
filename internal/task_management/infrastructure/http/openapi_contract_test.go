@@ -16,6 +16,7 @@ import (
 	"testing"
 	"unicode"
 
+	"github.com/farooq-teqniqly/go-task-api/internal/shared_kernel/requestid"
 	"github.com/farooq-teqniqly/go-task-api/internal/task_management/domain"
 
 	"github.com/getkin/kin-openapi/openapi3"
@@ -56,7 +57,8 @@ func mustLoadContract(t testing.TB) contract {
 }
 
 // contractChecked returns next wrapped so that every response it writes is validated
-// against the OpenAPI document. A successful request is validated too, which holds the
+// against the OpenAPI document. It is served behind requestid.Middleware, as in production,
+// because the document promises the X-Request-ID header on every response. A successful request is validated too, which holds the
 // documented request schema and parameters to what the handlers accept.
 func contractChecked(t testing.TB, next http.Handler) http.Handler {
 	t.Helper()
@@ -69,7 +71,7 @@ func contractChecked(t testing.TB, next http.Handler) http.Handler {
 		}
 		rec := httptest.NewRecorder()
 
-		next.ServeHTTP(rec, r)
+		requestid.Middleware(next).ServeHTTP(rec, r)
 
 		c.check(t, r, sent.Bytes(), rec)
 		// Result holds the headers as sent. Header also shows ones set too late to reach a
