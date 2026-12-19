@@ -157,12 +157,12 @@ For git tag `v1.2.3` ([metadata-action README][meta]):
 | --- | --- |
 | `1.2.3` | No `v`; use `pattern={{raw}}` to keep it |
 | `1.2` | Moves with each patch |
-| `1` | Moves with each minor; disabled for `v0.x` in the draft |
-| `latest` | Added automatically (`flavor: latest=auto`) |
+| `1` | Moves with each minor; disabled for `v0.x` in the workflow |
+| `latest` | Added automatically by default (`flavor: latest=auto`) |
 
 - A prerelease such as `v1.3.0-rc.1` gets only its full version from the `semver` patterns.
-- Releasing an older line (`v1.0.1` after `v2.0.0`) would be expected to move `latest` back to
-  it. If you backport, set `flavor: latest=false` and control `latest` yourself.
+- By default, releasing an older line (`v1.0.1` after `v2.0.0`) moves `latest` back to it. The
+  workflow sets `flavor: latest=false` and moves `latest`, `X`, and `X.Y` only forward.
 
 ### Action versions
 
@@ -181,13 +181,15 @@ this repository. Latest releases, resolved through the GitHub API on 2026-12-19:
 ### The workflow
 
 Adopted as [`.github/workflows/release.yaml`](../../.github/workflows/release.yaml), with a smoke
-test of the image before the push. Decided: public image, tags without `v`, `linux/amd64` only,
+test of the image before the push. It pushes that tested image with `docker push`, so the
+published image carries no BuildKit provenance. Decided: public image, tags without `v`, `linux/amd64` only,
 no signed attestation, first version `v0.1.0`.
 
 - `context: .` builds from the checked-out files; without it the action uses the Git context
   ([build-push-action README][bpa]).
-- For public repositories, BuildKit adds `mode=max` provenance by default
-  ([Docker attestations][attest-docker]).
+- For public repositories, `build-push-action` adds `mode=max` provenance by default when it
+  pushes ([Docker attestations][attest-docker]). The workflow loads the image instead, with
+  provenance off.
 - `ci.yaml` does not run on tags; the ancestor check only shows the commit is on `main`, not
   that its CI run passed.
 

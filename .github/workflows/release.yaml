@@ -48,9 +48,36 @@ jobs:
       - name: Set up Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      # Loaded into the runner and checked before anything is pushed, because a published
-      # version tag should not be replaced. The push below reuses the builder's cache.
-      - name: Build the image for the smoke test
+      # A floating tag moves only to the highest stable release in its line, so a patch to
+      # an older line does not take it back.
+      - name: Find which floating tags this release moves
+        id: order
+        run: |
+          highest() {
+            git tag --list "$1" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1
+          }
+          major=${GITHUB_REF_NAME%%.*}
+          minor=${GITHUB_REF_NAME%.*}
+          for line in "latest=v*" "major=${major}.*" "minor=${minor}.*"; do
+            if [ "$(highest "${line#*=}")" = "$GITHUB_REF_NAME" ]; then moves=true; else moves=false; fi
+            echo "${line%%=*}=${moves}" >>"$GITHUB_OUTPUT"
+          done
+
+      - name: Derive image tags and labels
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ghcr.io/${{ github.repository }}
+          flavor: latest=false
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}},enable=${{ steps.order.outputs.minor }}
+            type=semver,pattern={{major}},enable=${{ steps.order.outputs.major == 'true' && !startsWith(github.ref, 'refs/tags/v0.') }}
+            type=raw,value=latest,enable=${{ steps.order.outputs.latest }}
+
+      # Loaded into the runner and checked before anything is pushed. The push below sends
+      # this same image; it does not build again.
+      - name: Build the image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -58,6 +85,7 @@ jobs:
           load: true
           provenance: false
           tags: go-task-api:smoke
+          labels: ${{ steps.meta.outputs.labels }}
 
       # Same checks as the e2e job in ci.yaml, without the Bruno collection.
       - name: Smoke-test the image
@@ -83,24 +111,27 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Derive image tags and labels
-        id: meta
-        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
-        with:
-          images: ghcr.io/${{ github.repository }}
-          tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=semver,pattern={{major}},enable=${{ !startsWith(github.ref, 'refs/tags/v0.') }}
+      # A token that can push can also pull, so "denied" means the package does not exist
+      # yet; if access is the problem instead, the push fails.
+      - name: Refuse to replace a published version
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY}:${GITHUB_REF_NAME#v}"
+          if lookup=$(docker buildx imagetools inspect "$image" 2>&1); then
+            echo "::error::$image already exists."
+            exit 1
+          elif ! grep -Eqi ': not found|manifest unknown|name unknown|denied|403 forbidden' <<<"$lookup"; then
+            echo "::error::Could not look up $image: $lookup"
+            exit 1
+          fi
 
-      - name: Build and push
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          platforms: linux/amd64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
+      - name: Push the tested image
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          while IFS= read -r tag; do
+            docker tag go-task-api:smoke "$tag"
+            docker push "$tag"
+          done <<<"$TAGS"
 
   create-release:
     needs: publish

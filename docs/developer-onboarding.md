@@ -325,7 +325,23 @@ git push origin v0.1.0
 
 The workflow does not run CI, so check that CI passed on that commit before tagging it.
 
-The image tags drop the `v`; the workflow's `Derive image tags and labels` step is the list.
+The image tags drop the `v`. The version itself is always published. `X.Y`, `X` (not for `v0`),
+and `latest` move only when the version is the highest stable git tag in that line, and a
+prerelease moves none of them; see the workflow's `Derive image tags and labels` step.
+
+Release one version at a time and wait for the run to finish. GitHub keeps only one run
+pending, so a third tag cancels the second.
+
+A published version is never replaced: the run fails if the image tag already exists. When a
+release fails:
+
+- Before the push (tag check, build, smoke test): re-run it if the cause was transient.
+  Otherwise fix it on `main`, delete the tag (`git push --delete origin v0.1.0` and
+  `git tag -d v0.1.0`), and tag again. A leftover higher tag stops `latest` from moving.
+- During the push: if the version tag was published, release the next patch version.
+- In `create-release`: choose **Re-run failed jobs**. **Re-run all jobs** fails because the
+  image exists.
+
 After the first release, check on the package page that the package is public, as intended.
 Why, and what GitHub documents about visibility, is in the
 [research note](research/ghcr-release-publishing.md).
