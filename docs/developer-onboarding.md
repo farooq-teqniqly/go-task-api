@@ -14,6 +14,7 @@ commits.
 - [Adding an endpoint](#adding-an-endpoint)
 - [Git hooks](#git-hooks)
 - [Continuous integration](#continuous-integration)
+- [Releasing](#releasing)
 - [Commit messages](#commit-messages)
 - [Pull requests](#pull-requests)
 - [Conventions](#conventions)
@@ -300,13 +301,81 @@ Notes:
   Dependabot pull requests read the Dependabot secrets instead, so add `SONAR_TOKEN` there
   too, or `analyze` fails on them.
 - [`dependabot.yml`](../.github/dependabot.yml) opens a weekly pull request for Go modules and
-  for the actions pinned in `ci.yaml`, grouping minor and patch updates. ArchUnitGo is
+  for the actions pinned in the workflows, grouping minor and patch updates. ArchUnitGo is
   pre-1.0, so it is left out of the group and gets its own PR. Commits are prefixed
   `build(deps)` and `ci(deps)` so that squash-merge subjects are already Conventional Commits
   (the local `commit-msg` hook does not run on Dependabot's commits). Each PR runs the same
   checks, including the architecture tests, so an update that breaks them shows up there.
+  `release.yaml` runs only on tags, so an update to an action used only there gets
+  `actionlint` alone and first runs during a release.
 - Dependabot cannot see the tool versions pinned in the `env` blocks of `ci.yaml`
   (`ACTIONLINT_VERSION` with `ACTIONLINT_SHA256`, and `BRUNO_CLI_VERSION`). Bump those by hand.
+
+## Releasing
+
+Pushing a `vMAJOR.MINOR.PATCH` tag on a commit of `main` runs
+[`release.yaml`](../.github/workflows/release.yaml). It builds and smoke-tests the
+[container image](#in-a-container), pushes it to `ghcr.io/farooq-teqniqly/go-task-api`, then
+creates the GitHub release. Do not create the release by hand, and do not push the image by
+hand: GitHub may then refuse the workflow permission to push.
+
+```bash
+git switch main && git pull
+git tag -a v0.1.0 -m v0.1.0
+git push origin v0.1.0
+```
+
+The workflow does not run CI, so check that CI passed on that commit before tagging it.
+
+The repository ruleset "Protect version tags" lets only repository admins create, move, or
+delete `v*` tags. It matters because the check that a tag is on `main` is part of the tagged
+commit, so a commit could remove it.
+
+The image tags drop the `v`. The version itself is always published. `X.Y`, `X` (not for `v0`),
+and `latest` move only when the version is the highest stable git tag on `main` in that line, and a
+prerelease moves none of them; see the workflow's `Derive image tags and labels` step. The
+GitHub release is marked "Latest" only when the `latest` image tag moves.
+
+Release one version at a time and wait for the run to finish. GitHub keeps only one run
+pending, so a third tag cancels the second.
+
+A published version is never replaced: the run fails if the image tag already exists. When a
+release fails:
+
+- Before the push (tag check, build, smoke test): re-run it if the cause was transient.
+  Otherwise fix it on `main`, delete the tag (`git push --delete origin v0.1.0` and
+  `git tag -d v0.1.0`), and tag again. A leftover higher tag stops `latest` from moving.
+- During the push: choose **Re-run failed jobs**. The version tag is pushed last, so it is
+  normally still free. If the run says the image exists, release the next patch version.
+- In `create-release`: choose **Re-run failed jobs**. **Re-run all jobs** fails because the
+  image exists.
+
+After the first release, check on the package page that the package is public, as intended.
+Why, and what GitHub documents about visibility, is in the
+[research note](research/ghcr-release-publishing.md).
+
+### Running the released image in kind
+
+A public image needs no `imagePullSecrets`. It is built for `linux/amd64` only.
+
+The image sets `REQUIRE_LOOPBACK_HOST=true`, so it answers only requests addressed to
+`localhost` or a loopback IP. `kubectl port-forward` to `localhost` works as is. A request
+through a Service, or an HTTP probe from the kubelet, gets 421. For a probe, keep the check on
+and add `httpHeaders: [{name: Host, value: localhost}]` to its `httpGet`. To use a Service,
+set the variable on the container in the pod spec:
+
+```yaml
+containers:
+  - name: api
+    image: ghcr.io/farooq-teqniqly/go-task-api:0.1.0
+    env:
+      - name: REQUIRE_LOOPBACK_HOST
+        value: "false"
+```
+
+This turns off the protection against DNS rebinding, and the API has no authentication, so any
+pod that can reach the Service can act as any owner. Do not expose the Service outside your
+machine, and do not run it in a cluster shared with workloads you do not trust.
 
 ## Commit messages
 

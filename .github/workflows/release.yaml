@@ -1,0 +1,179 @@
+# Publishes the container image to ghcr.io when a version tag is pushed, then creates the
+# GitHub release. See "Releasing" in docs/developer-onboarding.md.
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      commit: ${{ steps.source.outputs.commit }}
+      latest: ${{ steps.order.outputs.latest }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate the tag
+        id: source
+        run: |
+          id='(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)'
+          pattern='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-'"${id}"'(\.'"${id}"')*)?$'
+          if ! [[ "$GITHUB_REF_NAME" =~ $pattern ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME is not vMAJOR.MINOR.PATCH."
+            exit 1
+          fi
+          # A full checkout already has origin/main, so no fetch or credential is needed.
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::Tag $GITHUB_REF_NAME is not on main."
+            exit 1
+          fi
+          echo "commit=$(git rev-parse HEAD)" >>"$GITHUB_OUTPUT"
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # A floating tag moves only to the highest stable release in its line, so a patch to
+      # an older line does not take it back. Tags that "Validate the tag" would reject (not
+      # SemVer, or not on main) do not count.
+      - name: Find which floating tags this release moves
+        id: order
+        run: |
+          highest() {
+            local line=$1 num='(0|[1-9][0-9]*)'
+            git tag --merged origin/main --list "$line" |
+              grep -E "^v${num}\.${num}\.${num}\$" | sort -V | tail -n 1
+          }
+          major=${GITHUB_REF_NAME%%.*}
+          minor=${GITHUB_REF_NAME%.*}
+          for line in "latest=v*" "major=${major}.*" "minor=${minor}.*"; do
+            if [ "$(highest "${line#*=}")" = "$GITHUB_REF_NAME" ]; then moves=true; else moves=false; fi
+            echo "${line%%=*}=${moves}" >>"$GITHUB_OUTPUT"
+          done
+
+      - name: Derive image tags and labels
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ghcr.io/${{ github.repository }}
+          flavor: latest=false
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}},enable=${{ steps.order.outputs.minor }}
+            type=semver,pattern={{major}},enable=${{ steps.order.outputs.major == 'true' && !startsWith(github.ref, 'refs/tags/v0.') }}
+            type=raw,value=latest,enable=${{ steps.order.outputs.latest }}
+
+      # Loaded into the runner and checked before anything is pushed. The push below sends
+      # this same image; it does not build again.
+      - name: Build the image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          provenance: false
+          tags: go-task-api:smoke
+          labels: ${{ steps.meta.outputs.labels }}
+
+      # Same checks as the e2e job in ci.yaml, without the Bruno collection.
+      - name: Smoke-test the image
+        run: |
+          docker run --detach --name api --publish 127.0.0.1:8080:8080 go-task-api:smoke
+          trap 'docker logs api' EXIT
+
+          curl --silent --show-error --fail --output /dev/null \
+            --retry 30 --retry-delay 1 --retry-all-errors \
+            http://127.0.0.1:8080/openapi.yaml
+
+          status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+            --header 'Host: evil.example' http://127.0.0.1:8080/openapi.yaml)
+          if [ "$status" != 421 ]; then
+            echo "A foreign Host got ${status}, want 421." >&2
+            exit 1
+          fi
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # A token that can push can also pull, so "denied" means the package does not exist
+      # yet; if access is the problem instead, the push fails.
+      - name: Refuse to replace a published version
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY}:${GITHUB_REF_NAME#v}"
+          if lookup=$(docker buildx imagetools inspect "$image" 2>&1); then
+            echo "::error::$image already exists."
+            exit 1
+          elif ! grep -Eqi ': not found|manifest unknown|name unknown|denied|403 forbidden' <<<"$lookup"; then
+            echo "::error::Could not look up $image: $lookup"
+            exit 1
+          fi
+
+      # The version tag goes last: until it exists, a re-run can finish a failed push.
+      - name: Push the tested image
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          version="ghcr.io/${GITHUB_REPOSITORY}:${GITHUB_REF_NAME#v}"
+          push() {
+            local tag=$1
+            docker tag go-task-api:smoke "$tag"
+            docker push "$tag"
+          }
+          while IFS= read -r tag; do
+            if [ "$tag" != "$version" ]; then push "$tag"; fi
+          done <<<"$TAGS"
+          push "$version"
+
+  create-release:
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+
+    steps:
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BUILT_COMMIT: ${{ needs.publish.outputs.commit }}
+          IS_LATEST: ${{ needs.publish.outputs.latest }}
+        run: |
+          # --verify-tag checks only that the name exists, not that the tag has not moved.
+          tagged=$(gh api "repos/$GH_REPO/commits/refs/tags/$GITHUB_REF_NAME" --jq .sha)
+          if [ "$tagged" != "$BUILT_COMMIT" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME is at $tagged; the image was built from $BUILT_COMMIT."
+            exit 1
+          fi
+          if lookup=$(gh release view "$GITHUB_REF_NAME" 2>&1); then
+            echo "Release $GITHUB_REF_NAME already exists."
+          elif echo "$lookup" | grep -qi "release not found"; then
+            # Without --latest, the API marks every new stable release as "Latest".
+            flags=("--latest=${IS_LATEST}")
+            if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease); fi
+            gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" \
+              --generate-notes "${flags[@]}"
+          else
+            echo "::error::Could not look up the release: $lookup"
+            exit 1
+          fi
