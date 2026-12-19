@@ -47,8 +47,8 @@ func main() {
 // serve does the process-level setup that depends on the environment, then hands over to
 // run: it arranges for Ctrl+C or SIGTERM to cancel a context and opens the listener on the
 // address from listenAddr. It returns when run does.
-// This part is not unit-tested because it touches the real environment; run is the tested
-// seam.
+// It touches the real environment, so only its rejection of a bad setting is unit-tested; run
+// is the tested seam.
 func serve() error {
 	level, levelErr := logLevel(os.Getenv)
 	opts := &slog.HandlerOptions{Level: level}

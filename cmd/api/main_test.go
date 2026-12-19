@@ -5,12 +5,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -634,5 +636,20 @@ func TestRequireLoopbackHost_Environment_ReturnsSetting(t *testing.T) {
 				t.Errorf("requireLoopbackHost() = %v, %v; want %v, error %v", got, err, tt.want, tt.wantErr)
 			}
 		})
+	}
+}
+
+// Not parallel: it sets environment variables, and serve replaces the default logger.
+func TestServe_InvalidRequireLoopbackHost_ReturnsErrorBeforeListening(t *testing.T) {
+	logger := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(logger) })
+	t.Setenv("REQUIRE_LOOPBACK_HOST", "yes please")
+	// An unusable port, so a serve that skipped the check would fail instead of blocking.
+	t.Setenv("PORT", "not-a-port")
+
+	err := serve()
+
+	if !errors.Is(err, strconv.ErrSyntax) {
+		t.Errorf("serve() error = %v, want %v", err, strconv.ErrSyntax)
 	}
 }

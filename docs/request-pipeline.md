@@ -16,7 +16,7 @@ until you see the whole path.
 |---|---|---|
 | `main` | Calls `serve`, logs and exits non-zero on error | Not unit-tested; checked by hand |
 | `logLevel` | Reads `LOG_LEVEL` (default `info`; an unknown value is reported so `serve` can warn) | `TestLogLevel_...` |
-| `serve` | Installs the logger that adds the request id, opens the listener, and arranges for Ctrl+C to cancel a context | Not unit-tested; checked by hand |
+| `serve` | Installs the logger that adds the request id, opens the listener, and arranges for Ctrl+C to cancel a context | `TestServe_...` covers a bad setting; the rest is checked by hand |
 | `requireLoopbackHost` | Reads `REQUIRE_LOOPBACK_HOST`, which keeps the host check on for a wider binding | `TestRequireLoopbackHost_...` |
 | `listenAddr` | Builds the listen address from `BIND_HOST` and `PORT` | `TestListenAddr_...` |
 | `run` | Builds the handler, wraps it in `safeheaders.Middleware` (outermost), `requestid.Middleware`, `accesslog.Middleware` and `guardHost`, serves until the context is cancelled, then shuts down | `TestRun_...`, including access-log wiring |
