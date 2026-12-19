@@ -48,8 +48,12 @@ func main() {
 // This part is not unit-tested because it touches the real environment; run is the tested
 // seam.
 func serve() error {
-	opts := &slog.HandlerOptions{Level: logLevel(os.Getenv)}
+	level, levelErr := logLevel(os.Getenv)
+	opts := &slog.HandlerOptions{Level: level}
 	slog.SetDefault(slog.New(requestid.NewLogHandler(slog.NewTextHandler(os.Stderr, opts))))
+	if levelErr != nil {
+		slog.Warn("using the default log level", "level", level.String(), "error", levelErr)
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -61,7 +65,7 @@ func serve() error {
 	}
 	slog.Info("listening", "addr", ln.Addr().String())
 
-	return run(ctx, ln, time.Now)
+	return run(ctx, ln, time.Now, slog.Default())
 }
 
 // listenAddr builds the listen address from the BIND_HOST (default 127.0.0.1) and PORT
@@ -83,14 +87,19 @@ func listenAddr(getenv func(string) string) string {
 
 // logLevel reads the LOG_LEVEL environment variable (debug, info, warn or error, in any
 // case). It defaults to info, also for a value it does not recognize, so a typo cannot
-// silence the logs. At debug, every request is logged.
-func logLevel(getenv func(string) string) slog.Level {
+// silence the logs; in that case it also returns an error so the caller can say so. At
+// debug, every request is logged.
+func logLevel(getenv func(string) string) (slog.Level, error) {
+	value := getenv("LOG_LEVEL")
+	if value == "" {
+		return slog.LevelInfo, nil
+	}
 	var level slog.Level
-	if err := level.UnmarshalText([]byte(getenv("LOG_LEVEL"))); err != nil {
-		return slog.LevelInfo
+	if err := level.UnmarshalText([]byte(value)); err != nil {
+		return slog.LevelInfo, fmt.Errorf("reading LOG_LEVEL: %w", err)
 	}
 
-	return level
+	return level, nil
 }
 
 // newHandler is the composition root, like service registration in Program.cs. It creates
@@ -155,12 +164,13 @@ func isLoopbackHost(hostport string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// run builds the handler, wraps it in the request id and host guards, and serves requests on ln until ctx is cancelled, then shuts
-// down gracefully: the server stops accepting connections and lets in-flight requests
-// finish for up to shutdownTimeout. It returns nil after a clean shutdown and an error if
-// serving or shutting down fails. ctx plays the role of a CancellationToken, and now is
-// the clock handed to the handler, so tests can fix the time.
-func run(ctx context.Context, ln net.Listener, now func() time.Time) error {
+// run builds the handler, wraps it in the request id, access log and host guards, and
+// serves requests on ln until ctx is cancelled, then shuts down gracefully: the server
+// stops accepting connections and lets in-flight requests finish for up to
+// shutdownTimeout. It returns nil after a clean shutdown and an error if serving or
+// shutting down fails. ctx plays the role of a CancellationToken, now is the clock handed
+// to the handler so tests can fix the time, and logger receives the access log.
+func run(ctx context.Context, ln net.Listener, now func() time.Time, logger *slog.Logger) error {
 	handler, err := newHandler(now)
 	if err != nil {
 		return err
@@ -168,7 +178,7 @@ func run(ctx context.Context, ln net.Listener, now func() time.Time) error {
 
 	// The request id middleware is outermost so that even a host-guard rejection has an id,
 	// and the access log sits inside it so its entries carry that id.
-	srv := newServer(requestid.Middleware(accesslog.Middleware(slog.Default(), guardHost(ln.Addr(), handler))))
+	srv := newServer(requestid.Middleware(accesslog.Middleware(logger, guardHost(ln.Addr(), handler))))
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- srv.Serve(ln) }()
 

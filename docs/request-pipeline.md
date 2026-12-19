@@ -15,10 +15,10 @@ until you see the whole path.
 | Function | Job | Tested by |
 |---|---|---|
 | `main` | Calls `serve`, logs and exits non-zero on error | Not unit-tested; checked by hand |
-| `logLevel` | Reads `LOG_LEVEL` (default `info`) | `TestLogLevel_...` |
+| `logLevel` | Reads `LOG_LEVEL` (default `info`; an unknown value is reported so `serve` can warn) | `TestLogLevel_...` |
 | `serve` | Installs the logger that adds the request id, opens the listener, and arranges for Ctrl+C to cancel a context | Not unit-tested; checked by hand |
 | `listenAddr` | Builds the listen address from `BIND_HOST` and `PORT` | `TestListenAddr_...` |
-| `run` | Builds the handler, wraps it in `requestid.Middleware` (outermost), `accesslog.Middleware` and `guardHost`, serves until the context is cancelled, then shuts down | `TestRun_...` |
+| `run` | Builds the handler, wraps it in `requestid.Middleware` (outermost), `accesslog.Middleware` and `guardHost`, serves until the context is cancelled, then shuts down | `TestRun_...`, including access-log wiring |
 | `guardHost` | On a loopback listener, rejects a foreign `Host` header | `TestGuardHost_...`, `TestRun_...` |
 | `newServer` | Sets the server's timeouts | `TestNewServer_...` |
 | `newHandler` | Wires the repository, handler, routes and OpenAPI document (the composition root) | `TestNewHandler_...` |

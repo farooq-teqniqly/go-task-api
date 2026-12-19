@@ -96,8 +96,10 @@ on a network you trust. While the listener is on a loopback address, a request w
 header is not `localhost` or a loopback IP gets a plain-text 421, so a web page cannot reach
 the API by pointing its own domain name at your machine (DNS rebinding). A wider binding
 accepts any `Host`. Every response carries an `X-Request-ID` header (yours if you send a valid
-one), and the server's log entries for that request include it as `request_id`. Set
-`LOG_LEVEL=debug` (default `info`) to log every request with its id, status and duration:
+one, and it is not authenticated, so use it to correlate log lines, not as proof of who
+called), and the server's log entries for that request include it as `request_id`. Logs go to
+stderr as `key=value` text. Set `LOG_LEVEL=debug` (default `info`; an unrecognized value logs a
+warning and uses `info`) to log every request with its id, status and duration:
 `LOG_LEVEL=debug go run ./cmd/api`. Task routes are registered in
 [`task_handler.go`](../internal/task_management/infrastructure/http/task_handler.go), and
 [`openapi.Mount`](../internal/openapi/openapi.go) serves the OpenAPI document. Errors

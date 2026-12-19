@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -11,8 +12,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/farooq-teqniqly/go-task-api/internal/shared_kernel/requestid"
 )
 
 const testOwner = "USER-7K2QXM9PZT"
@@ -102,7 +106,7 @@ func TestRun_ContextCancelled_ServesThenShutsDownGracefully(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	done := make(chan error, 1)
-	go func() { done <- run(ctx, ln, testNow) }()
+	go func() { done <- run(ctx, ln, testNow, slog.Default()) }()
 
 	resp, body := postTask(t, "http://"+ln.Addr().String(), "served")
 	if resp.StatusCode != http.StatusCreated {
@@ -226,7 +230,7 @@ func TestRun_LoopbackListenerForeignHost_Rejects(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- run(ctx, ln, testNow) }()
+	go func() { done <- run(ctx, ln, testNow, slog.Default()) }()
 	t.Cleanup(func() {
 		cancel()
 		<-done
@@ -275,7 +279,7 @@ func TestRun_CancelledWithRequestInFlight_LetsItFinish(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	done := make(chan error, 1)
-	go func() { done <- run(ctx, ln, testNow) }()
+	go func() { done <- run(ctx, ln, testNow, slog.Default()) }()
 	conn, err := net.Dial("tcp", ln.Addr().String())
 	if err != nil {
 		t.Fatalf("dial: %v", err)
@@ -327,7 +331,7 @@ func TestRun_Requests_AnswerWithRequestID(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- run(ctx, ln, testNow) }()
+	go func() { done <- run(ctx, ln, testNow, slog.Default()) }()
 	t.Cleanup(func() {
 		cancel()
 		<-done
@@ -396,11 +400,80 @@ func TestLogLevel_Environment_ReturnsLevel(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			got := logLevel(func(string) string { return tt.value })
+			got, _ := logLevel(func(string) string { return tt.value })
 
 			if got != tt.want {
 				t.Errorf("logLevel(%q) = %v, want %v", tt.value, got, tt.want)
 			}
 		})
+	}
+}
+
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	return b.buf.String()
+}
+
+func TestRun_Requests_AreAccessLoggedWithRequestID(t *testing.T) {
+	t.Parallel()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	logs := &syncBuffer{}
+	logger := slog.New(requestid.NewLogHandler(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- run(ctx, ln, testNow, logger) }()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	req, err := http.NewRequest(http.MethodGet, "http://"+ln.Addr().String()+"/tasks", nil)
+	if err != nil {
+		t.Fatalf("building request: %v", err)
+	}
+	req.Host = "attacker.example"
+	req.Header.Set("X-Request-ID", "wired-1")
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("GET /tasks: %v", err)
+	}
+	resp.Body.Close()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for !strings.Contains(logs.String(), "status=421") && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if out := logs.String(); !strings.Contains(out, "request_id=wired-1") || !strings.Contains(out, "status=421") {
+		t.Errorf("log %q, want a debug entry with request_id=wired-1 and status=421", out)
+	}
+}
+
+func TestLogLevel_UnknownValue_ReturnsErrorAndInfo(t *testing.T) {
+	t.Parallel()
+
+	got, err := logLevel(func(string) string { return "debg" })
+
+	if err == nil {
+		t.Error("logLevel(\"debg\") error = nil, want an error")
+	}
+	if got != slog.LevelInfo {
+		t.Errorf("logLevel(\"debg\") = %v, want info", got)
 	}
 }
