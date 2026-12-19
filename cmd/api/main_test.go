@@ -498,21 +498,54 @@ func startRun(t *testing.T, wrap func(net.Listener) net.Listener) string {
 	return addr
 }
 
+type safeHeadersCase struct {
+	name   string
+	addr   string
+	method string
+	path   string
+	host   string
+	body   string
+	want   int
+}
+
+func assertSafeHeaders(t *testing.T, client *http.Client, tt safeHeadersCase) {
+	t.Helper()
+	req, err := http.NewRequest(tt.method, "http://"+tt.addr+tt.path, strings.NewReader(tt.body))
+	if err != nil {
+		t.Fatalf("building request: %v", err)
+	}
+	if tt.host != "" {
+		req.Host = tt.host
+	}
+	if tt.body != "" {
+		req.Header.Set("X-Owner-ID", testOwner)
+		req.Header.Set("Content-Type", "application/json")
+	}
+
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("%s %s: %v", tt.method, tt.path, err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != tt.want {
+		t.Errorf("status = %d, want %d", resp.StatusCode, tt.want)
+	}
+	if got := resp.Header.Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control = %q, want no-store", got)
+	}
+	if got := resp.Header.Get("X-Content-Type-Options"); got != "nosniff" {
+		t.Errorf("X-Content-Type-Options = %q, want nosniff", got)
+	}
+}
+
 func TestRun_AnyResponse_CarriesSafeHeaders(t *testing.T) {
 	t.Parallel()
 	loopback := startRun(t, func(ln net.Listener) net.Listener { return ln })
 	wildcard := startRun(t, func(ln net.Listener) net.Listener { return wildcardAddrListener{ln} })
 	noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
-	tests := []struct {
-		name   string
-		addr   string
-		method string
-		path   string
-		host   string
-		body   string
-		want   int
-	}{
+	tests := []safeHeadersCase{
 		{"task route", loopback, http.MethodGet, "/tasks", "", "", http.StatusUnauthorized},
 		{"created task", loopback, http.MethodPost, "/tasks", "", `{"title":"headers"}`, http.StatusCreated},
 		{"router 404", loopback, http.MethodGet, "/nope", "", "", http.StatusNotFound},
@@ -528,33 +561,8 @@ func TestRun_AnyResponse_CarriesSafeHeaders(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			req, err := http.NewRequest(tt.method, "http://"+tt.addr+tt.path, strings.NewReader(tt.body))
-			if err != nil {
-				t.Fatalf("building request: %v", err)
-			}
-			if tt.host != "" {
-				req.Host = tt.host
-			}
-			if tt.body != "" {
-				req.Header.Set("X-Owner-ID", testOwner)
-				req.Header.Set("Content-Type", "application/json")
-			}
 
-			resp, err := noRedirect.Do(req)
-			if err != nil {
-				t.Fatalf("%s %s: %v", tt.method, tt.path, err)
-			}
-			defer resp.Body.Close()
-
-			if resp.StatusCode != tt.want {
-				t.Errorf("status = %d, want %d", resp.StatusCode, tt.want)
-			}
-			if got := resp.Header.Get("Cache-Control"); got != "no-store" {
-				t.Errorf("Cache-Control = %q, want no-store", got)
-			}
-			if got := resp.Header.Get("X-Content-Type-Options"); got != "nosniff" {
-				t.Errorf("X-Content-Type-Options = %q, want nosniff", got)
-			}
+			assertSafeHeaders(t, noRedirect, tt)
 		})
 	}
 }
