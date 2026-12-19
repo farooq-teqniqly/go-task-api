@@ -17,9 +17,10 @@ until you see the whole path.
 | `main` | Calls `serve`, logs and exits non-zero on error | Not unit-tested; checked by hand |
 | `logLevel` | Reads `LOG_LEVEL` (default `info`; an unknown value is reported so `serve` can warn) | `TestLogLevel_...` |
 | `serve` | Installs the logger that adds the request id, opens the listener, and arranges for Ctrl+C to cancel a context | Not unit-tested; checked by hand |
+| `requireLoopbackHost` | Reads `REQUIRE_LOOPBACK_HOST`, which keeps the host check on for a wider binding | `TestRequireLoopbackHost_...` |
 | `listenAddr` | Builds the listen address from `BIND_HOST` and `PORT` | `TestListenAddr_...` |
 | `run` | Builds the handler, wraps it in `safeheaders.Middleware` (outermost), `requestid.Middleware`, `accesslog.Middleware` and `guardHost`, serves until the context is cancelled, then shuts down | `TestRun_...`, including access-log wiring |
-| `guardHost` | On a loopback listener, rejects a foreign `Host` header | `TestGuardHost_...`, `TestRun_...` |
+| `guardHost` | On a loopback listener, or with `REQUIRE_LOOPBACK_HOST`, rejects a foreign `Host` header | `TestGuardHost_...`, `TestRun_...` |
 | `newServer` | Sets the server's timeouts | `TestNewServer_...` |
 | `newHandler` | Wires the repository, handler, routes and OpenAPI document (the composition root) | `TestNewHandler_...` |
 
@@ -34,12 +35,12 @@ sequenceDiagram
 
     main->>serve: serve()
     serve->>serve: signal.NotifyContext (Ctrl+C or SIGTERM cancels ctx)
-    serve->>serve: listenAddr (BIND_HOST, PORT), net.Listen
-    serve->>run: run(ctx, listener, time.Now)
+    serve->>serve: requireLoopbackHost, listenAddr (BIND_HOST, PORT), net.Listen
+    serve->>run: run(ctx, listener, time.Now, logger, requireHost)
     run->>newHandler: newHandler(now)
     Note over newHandler: NewTaskRepository (in memory)<br/>NewTaskHandler(repo, now)<br/>Routes(): the ServeMux<br/>openapi.Mount wraps the routes
     newHandler-->>run: http.Handler
-    Note over run: wraps it, innermost first, in guardHost (loopback listener only),<br/>accesslog, requestid and safeheaders
+    Note over run: wraps it, innermost first, in guardHost (loopback listener or REQUIRE_LOOPBACK_HOST),<br/>accesslog, requestid and safeheaders
     run->>Server: go Serve(listener)
     Note over run: blocks in select until ctx is done or Serve fails
     OS-->>run: Ctrl+C cancels ctx
@@ -75,7 +76,7 @@ sequenceDiagram
     Headers->>ReqID: ServeHTTP(w, r)
     ReqID->>ReqID: keep a valid X-Request-ID or generate one, set it on the response and in ctx
     ReqID->>Log: ServeHTTP(w, r)
-    Note over Log,Mux: guardHost (loopback listener only) answers a foreign Host with 421
+    Note over Log,Mux: guardHost (loopback listener or REQUIRE_LOOPBACK_HOST) answers a foreign Host with 421
     Log->>Mux: ServeHTTP(w, r)
     alt no route matches
         Mux-->>Client: 404 or 405 as text/plain (handler never runs)
@@ -120,7 +121,7 @@ Things to notice:
 |---|---|
 | `newHandler` and `Routes` | `Program.cs`: service registration and `app.MapGet(...)` |
 | `ServeMux` | Endpoint routing |
-| `guardHost` | Host Filtering middleware (`AllowedHosts`), limited here to loopback listeners |
+| `guardHost` | Host Filtering middleware (`AllowedHosts`), limited here to loopback listeners and `REQUIRE_LOOPBACK_HOST` |
 | `openapi.Mount` | `app.MapOpenApi()`, except the document is written by hand and embedded in the binary |
 | `accesslog.Middleware` | `UseHttpLogging` or Serilog's `UseSerilogRequestLogging`, logging at Debug instead of Information |
 | `requestid.Middleware` and `requestid.NewLogHandler` | Middleware that sets `HttpContext.TraceIdentifier`, plus a logging scope that adds it to every `ILogger` entry |

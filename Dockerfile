@@ -15,7 +15,8 @@ FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /out/api /api
 # A published port cannot reach a loopback listener inside the container. There is no
 # authentication, so limit who can connect when publishing: -p 127.0.0.1:8080:8080
-ENV BIND_HOST=0.0.0.0
+# A wider binding would also drop the Host check that stops DNS rebinding, so require it.
+ENV BIND_HOST=0.0.0.0 REQUIRE_LOOPBACK_HOST=true
 EXPOSE 8080
 # Exec form, so SIGTERM reaches the server and it shuts down gracefully.
 ENTRYPOINT ["/api"]
