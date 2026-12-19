@@ -18,6 +18,7 @@ import (
 	"github.com/farooq-teqniqly/go-task-api/internal/openapi"
 	"github.com/farooq-teqniqly/go-task-api/internal/shared_kernel/accesslog"
 	"github.com/farooq-teqniqly/go-task-api/internal/shared_kernel/requestid"
+	"github.com/farooq-teqniqly/go-task-api/internal/shared_kernel/safeheaders"
 	taskhttp "github.com/farooq-teqniqly/go-task-api/internal/task_management/infrastructure/http"
 	"github.com/farooq-teqniqly/go-task-api/internal/task_management/infrastructure/in_memory"
 )
@@ -140,8 +141,6 @@ func guardHost(addr net.Addr, next http.Handler) http.Handler {
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !isLoopbackHost(r.Host) {
-			// The handler's own headers are never reached on this path.
-			w.Header().Set("Cache-Control", "no-store")
 			http.Error(w, "this server only answers to localhost or a loopback address", http.StatusMisdirectedRequest)
 			return
 		}
@@ -164,7 +163,7 @@ func isLoopbackHost(hostport string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// run builds the handler, wraps it in the request id, access log and host guards, and
+// run builds the handler, wraps it in the request id, access log, safe headers and host guards, and
 // serves requests on ln until ctx is cancelled, then shuts down gracefully: the server
 // stops accepting connections and lets in-flight requests finish for up to
 // shutdownTimeout. It returns nil after a clean shutdown and an error if serving or
@@ -177,8 +176,10 @@ func run(ctx context.Context, ln net.Listener, now func() time.Time, logger *slo
 	}
 
 	// The request id middleware is outermost so that even a host-guard rejection has an id,
-	// and the access log sits inside it so its entries carry that id.
-	srv := newServer(requestid.Middleware(accesslog.Middleware(logger, guardHost(ln.Addr(), handler))))
+	// and the access log sits inside it so its entries carry that id. The safe headers go
+	// inside both, around everything that can answer, so no response lacks them.
+	srv := newServer(requestid.Middleware(accesslog.Middleware(logger,
+		safeheaders.Middleware(guardHost(ln.Addr(), handler)))))
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- srv.Serve(ln) }()
 

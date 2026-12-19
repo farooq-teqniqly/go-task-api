@@ -63,6 +63,7 @@ internal/shared_kernel/          technical building blocks shared by all context
   domainid/                      PREFIX-BODY Crockford base32 ids, e.g. TASK-7K2QXM9PZT
   requestid/                     X-Request-ID middleware, context accessors, slog handler
   accesslog/                     Debug-level one-line-per-request log
+  safeheaders/                   Cache-Control no-store and nosniff on every response
 ```
 
 Current bounded contexts: `task_management` and `user_management`. Dependencies point
@@ -73,7 +74,7 @@ Underscores in package names (`task_management`, `in_memory`) are intentional. S
 `CLAUDE-baseline.md`.
 
 The `task_management` context is implemented end to end: domain, in-memory repository,
-and HTTP handler, wired in `cmd/api/main.go`. `shared_kernel/domainid`, `requestid` and `accesslog` are implemented and
+and HTTP handler, wired in `cmd/api/main.go`. `shared_kernel/domainid`, `requestid`, `accesslog` and `safeheaders` are implemented and
 tested too. The `user_management` files are still placeholders and are not wired in.
 
 For the architecture behind this layout (its style, the characteristics it favors, and the

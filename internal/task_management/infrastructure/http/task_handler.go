@@ -52,7 +52,7 @@ func (h *TaskHandler) Routes() nethttp.Handler {
 	mux.HandleFunc("POST /tasks/{id}/complete", h.transition((*domain.Task).Complete))
 	mux.HandleFunc("POST /tasks/{id}/reopen", h.transition((*domain.Task).Reopen))
 
-	return withSafeHeaders(mux)
+	return mux
 }
 
 // create serves POST /tasks. It returns 201 with the new task and a Location header, 400 if

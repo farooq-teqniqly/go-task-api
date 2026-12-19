@@ -20,8 +20,8 @@ info:
       `localhost` or a loopback IP with a `text/plain` 421.
     - A request the client has cancelled is answered 503, which no one is left to read.
 
-    Every response from a route or the router is sent with `Cache-Control: no-store` and
-    `X-Content-Type-Options: nosniff`.
+    Every response, including the ones listed above and this document, is sent with
+    `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`.
 
     Every response, including the ones listed above, carries an `X-Request-ID` header. A
     client may send its own in the request, 1 to 128 characters from letters, digits, `.`,

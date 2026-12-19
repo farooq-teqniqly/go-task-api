@@ -76,11 +76,3 @@ func readBody(w nethttp.ResponseWriter, r *nethttp.Request) ([]byte, error) {
 
 	return nil, errBadBody
 }
-
-func withSafeHeaders(next nethttp.Handler) nethttp.Handler {
-	return nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		next.ServeHTTP(w, r)
-	})
-}

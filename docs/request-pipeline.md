@@ -37,9 +37,9 @@ sequenceDiagram
     serve->>serve: listenAddr (BIND_HOST, PORT), net.Listen
     serve->>run: run(ctx, listener, time.Now)
     run->>newHandler: newHandler(now)
-    Note over newHandler: NewTaskRepository (in memory)<br/>NewTaskHandler(repo, now)<br/>Routes(): ServeMux wrapped by withSafeHeaders<br/>openapi.Mount wraps the routes
+    Note over newHandler: NewTaskRepository (in memory)<br/>NewTaskHandler(repo, now)<br/>Routes(): the ServeMux<br/>openapi.Mount wraps the routes
     newHandler-->>run: http.Handler
-    Note over run: guardHost wraps it if the listener is on loopback
+    Note over run: wraps it in safeheaders and, if the listener is on loopback, guardHost,<br/>then accesslog and requestid outside those
     run->>Server: go Serve(listener)
     Note over run: blocks in select until ctx is done or Serve fails
     OS-->>run: Ctrl+C cancels ctx
@@ -61,7 +61,7 @@ sequenceDiagram
     participant Server as http.Server
     participant ReqID as requestid.Middleware
     participant Log as accesslog.Middleware
-    participant Headers as withSafeHeaders
+    participant Headers as safeheaders.Middleware
     participant Mux as ServeMux
     participant Handler as TaskHandler.create
     participant Domain as domain
@@ -73,9 +73,9 @@ sequenceDiagram
     Server->>ReqID: ServeHTTP(w, r)
     ReqID->>ReqID: keep a valid X-Request-ID or generate one, set it on the response and in ctx
     ReqID->>Log: ServeHTTP(w, r)
-    Note over Log,Headers: guardHost (loopback listener only) answers a foreign Host with 421
     Log->>Headers: ServeHTTP(w, r)
     Headers->>Headers: set Cache-Control and X-Content-Type-Options
+    Note over Headers,Mux: guardHost (loopback listener only) answers a foreign Host with 421
     Headers->>Mux: ServeHTTP(w, r)
     alt no route matches
         Mux-->>Client: 404 or 405 as text/plain (handler never runs)
@@ -97,7 +97,7 @@ sequenceDiagram
 
 Things to notice:
 
-- **Headers before body.** `withSafeHeaders` sets its headers before the mux runs. The
+- **Headers before body.** `safeheaders.Middleware` sets its headers before the mux runs. The
   response writers (`writeJSON`, `writeProblem`) set `Content-Type`, then call
   `WriteHeader`, then write the body. Headers set after `WriteHeader` are ignored.
 - **The request id is set before anything can fail.** `requestid.Middleware` is the
@@ -111,8 +111,8 @@ Things to notice:
   in `problemRules`. A request the client cancelled is logged at Info, not treated as a
   fault. Anything else is logged and returned as a generic 500.
 - **The mux's own 404 and 405 skip the problem format.** They are plain text, because the
-  mux answers them without calling a handler. Only `guardHost`, `openapi.Mount`, and
-  `withSafeHeaders` have run by then.
+  mux answers them without calling a handler. Only `requestid`, `accesslog`,
+  `safeheaders`, `guardHost` and `openapi.Mount` have run by then.
 
 ## Where this differs from ASP.NET
 
@@ -124,7 +124,7 @@ Things to notice:
 | `openapi.Mount` | `app.MapOpenApi()`, except the document is written by hand and embedded in the binary |
 | `accesslog.Middleware` | `UseHttpLogging` or Serilog's `UseSerilogRequestLogging`, logging at Debug instead of Information |
 | `requestid.Middleware` and `requestid.NewLogHandler` | Middleware that sets `HttpContext.TraceIdentifier`, plus a logging scope that adds it to every `ILogger` entry |
-| `withSafeHeaders` | A middleware registered with `app.Use(...)`, written by hand as a function that wraps a handler |
+| `safeheaders.Middleware` | A middleware registered with `app.Use(...)`, written by hand as a function that wraps a handler |
 | `TaskHandler.create` and friends | Minimal API endpoint or controller action |
 | `fail` and `problemRules` | `UseExceptionHandler` plus `ProblemDetails`, except nothing throws, so every handler calls it explicitly |
 | `run` | `host.RunAsync(token)` with graceful shutdown |

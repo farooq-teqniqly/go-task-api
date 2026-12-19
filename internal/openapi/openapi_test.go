@@ -43,10 +43,8 @@ func TestMount_Get_ServesTheDocumentAsItDescribesItself(t *testing.T) {
 		t.Error("body differs from openapi.yaml")
 	}
 	headers := map[string]string{
-		"Content-Type":           "application/yaml",
-		"Content-Length":         strconv.Itoa(len(file)),
-		"Cache-Control":          "no-store",
-		"X-Content-Type-Options": "nosniff",
+		"Content-Type":   "application/yaml",
+		"Content-Length": strconv.Itoa(len(file)),
 	}
 	for name, want := range headers {
 		if got := rec.Result().Header.Get(name); got != want {
@@ -108,16 +106,13 @@ func TestMount_MethodAndPath_ReturnsStatusAndHeaders(t *testing.T) {
 		t.Fatalf("reading the document: %v", err)
 	}
 	served := map[string]string{
-		"Content-Type":           "application/yaml",
-		"Content-Length":         strconv.Itoa(len(file)),
-		"Cache-Control":          "no-store",
-		"X-Content-Type-Options": "nosniff",
+		"Content-Type":   "application/yaml",
+		"Content-Length": strconv.Itoa(len(file)),
 	}
 	refused := map[string]string{
 		"Allow":                  "GET, HEAD",
 		"Content-Type":           "text/plain; charset=utf-8",
-		"Cache-Control":          "no-store",
-		"X-Content-Type-Options": "nosniff",
+		"X-Content-Type-Options": "nosniff", // set by http.Error itself
 	}
 	tests := []struct {
 		name    string

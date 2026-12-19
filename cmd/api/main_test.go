@@ -77,9 +77,6 @@ func TestNewHandler_WiredGraph_CreatesThenReadsTask(t *testing.T) {
 	if got.StatusCode != http.StatusOK {
 		t.Errorf("GET status = %d, want 200", got.StatusCode)
 	}
-	if cc := got.Header.Get("Cache-Control"); cc != "no-store" {
-		t.Errorf("Cache-Control = %q, want no-store", cc)
-	}
 }
 
 func TestNewHandler_WiredGraph_ServesTheOpenAPIDocument(t *testing.T) {
@@ -475,5 +472,64 @@ func TestLogLevel_UnknownValue_ReturnsErrorAndInfo(t *testing.T) {
 	}
 	if got != slog.LevelInfo {
 		t.Errorf("logLevel(\"debg\") = %v, want info", got)
+	}
+}
+
+func TestRun_AnyResponse_CarriesSafeHeaders(t *testing.T) {
+	t.Parallel()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- run(ctx, ln, testNow, slog.Default()) }()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+
+	tests := []struct {
+		name   string
+		method string
+		path   string
+		host   string
+		want   int
+	}{
+		{"task route", http.MethodGet, "/tasks", "", http.StatusUnauthorized},
+		{"router 404", http.MethodGet, "/nope", "", http.StatusNotFound},
+		{"router 405", http.MethodPut, "/tasks", "", http.StatusMethodNotAllowed},
+		{"OpenAPI document", http.MethodGet, "/openapi.yaml", "", http.StatusOK},
+		{"OpenAPI wrong method", http.MethodPost, "/openapi.yaml", "", http.StatusMethodNotAllowed},
+		{"host-guard rejection", http.MethodGet, "/tasks", "attacker.example", http.StatusMisdirectedRequest},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			req, err := http.NewRequest(tt.method, "http://"+ln.Addr().String()+tt.path, nil)
+			if err != nil {
+				t.Fatalf("building request: %v", err)
+			}
+			if tt.host != "" {
+				req.Host = tt.host
+			}
+
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatalf("%s %s: %v", tt.method, tt.path, err)
+			}
+			defer resp.Body.Close()
+
+			if resp.StatusCode != tt.want {
+				t.Errorf("status = %d, want %d", resp.StatusCode, tt.want)
+			}
+			if got := resp.Header.Get("Cache-Control"); got != "no-store" {
+				t.Errorf("Cache-Control = %q, want no-store", got)
+			}
+			if got := resp.Header.Get("X-Content-Type-Options"); got != "nosniff" {
+				t.Errorf("X-Content-Type-Options = %q, want nosniff", got)
+			}
+		})
 	}
 }

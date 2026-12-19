@@ -44,6 +44,7 @@ internal/
   shared_kernel/domainid/            technical building block every context may import
   shared_kernel/requestid/           request id middleware and log handler, also shared
   shared_kernel/accesslog/           Debug-level access log middleware, also shared
+  shared_kernel/safeheaders/         no-store and nosniff headers middleware, also shared
   openapi/                           the API description, embedded and served
 ```
 
