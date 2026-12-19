@@ -163,8 +163,8 @@ func isLoopbackHost(hostport string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// run builds the handler, wraps it in the request id, access log, safe headers and host guards, and
-// serves requests on ln until ctx is cancelled, then shuts down gracefully: the server
+// run builds the handler, wraps it in the safe headers, request id, access log and host guard, outermost
+// first, and serves requests on ln until ctx is cancelled, then shuts down gracefully: the server
 // stops accepting connections and lets in-flight requests finish for up to
 // shutdownTimeout. It returns nil after a clean shutdown and an error if serving or
 // shutting down fails. ctx plays the role of a CancellationToken, now is the clock handed
@@ -175,11 +175,11 @@ func run(ctx context.Context, ln net.Listener, now func() time.Time, logger *slo
 		return err
 	}
 
-	// The request id middleware is outermost so that even a host-guard rejection has an id,
-	// and the access log sits inside it so its entries carry that id. The safe headers go
-	// inside both, around everything that can answer, so no response lacks them.
-	srv := newServer(requestid.Middleware(accesslog.Middleware(logger,
-		safeheaders.Middleware(guardHost(ln.Addr(), handler)))))
+	// The safe headers are outermost so no response, even a host-guard rejection, lacks them.
+	// The request id comes next so a rejection still has an id, and the access log sits
+	// inside it so its entries carry that id.
+	srv := newServer(safeheaders.Middleware(requestid.Middleware(accesslog.Middleware(logger,
+		guardHost(ln.Addr(), handler)))))
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- srv.Serve(ln) }()
 

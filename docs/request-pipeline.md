@@ -18,7 +18,7 @@ until you see the whole path.
 | `logLevel` | Reads `LOG_LEVEL` (default `info`; an unknown value is reported so `serve` can warn) | `TestLogLevel_...` |
 | `serve` | Installs the logger that adds the request id, opens the listener, and arranges for Ctrl+C to cancel a context | Not unit-tested; checked by hand |
 | `listenAddr` | Builds the listen address from `BIND_HOST` and `PORT` | `TestListenAddr_...` |
-| `run` | Builds the handler, wraps it in `requestid.Middleware` (outermost), `accesslog.Middleware` and `guardHost`, serves until the context is cancelled, then shuts down | `TestRun_...`, including access-log wiring |
+| `run` | Builds the handler, wraps it in `safeheaders.Middleware` (outermost), `requestid.Middleware`, `accesslog.Middleware` and `guardHost`, serves until the context is cancelled, then shuts down | `TestRun_...`, including access-log wiring |
 | `guardHost` | On a loopback listener, rejects a foreign `Host` header | `TestGuardHost_...`, `TestRun_...` |
 | `newServer` | Sets the server's timeouts | `TestNewServer_...` |
 | `newHandler` | Wires the repository, handler, routes and OpenAPI document (the composition root) | `TestNewHandler_...` |
@@ -39,7 +39,7 @@ sequenceDiagram
     run->>newHandler: newHandler(now)
     Note over newHandler: NewTaskRepository (in memory)<br/>NewTaskHandler(repo, now)<br/>Routes(): the ServeMux<br/>openapi.Mount wraps the routes
     newHandler-->>run: http.Handler
-    Note over run: wraps it in safeheaders and, if the listener is on loopback, guardHost,<br/>then accesslog and requestid outside those
+    Note over run: wraps it, innermost first, in guardHost (loopback listener only),<br/>accesslog, requestid and safeheaders
     run->>Server: go Serve(listener)
     Note over run: blocks in select until ctx is done or Serve fails
     OS-->>run: Ctrl+C cancels ctx
@@ -59,9 +59,9 @@ input, call the domain, call the repository, write a response.
 sequenceDiagram
     participant Client
     participant Server as http.Server
+    participant Headers as safeheaders.Middleware
     participant ReqID as requestid.Middleware
     participant Log as accesslog.Middleware
-    participant Headers as safeheaders.Middleware
     participant Mux as ServeMux
     participant Handler as TaskHandler.create
     participant Domain as domain
@@ -70,13 +70,13 @@ sequenceDiagram
 
     Client->>Server: POST /tasks with X-Owner-ID header and JSON body
     Note over Server: each request runs on its own goroutine
-    Server->>ReqID: ServeHTTP(w, r)
+    Server->>Headers: ServeHTTP(w, r)
+    Headers->>Headers: set Cache-Control and X-Content-Type-Options
+    Headers->>ReqID: ServeHTTP(w, r)
     ReqID->>ReqID: keep a valid X-Request-ID or generate one, set it on the response and in ctx
     ReqID->>Log: ServeHTTP(w, r)
-    Log->>Headers: ServeHTTP(w, r)
-    Headers->>Headers: set Cache-Control and X-Content-Type-Options
-    Note over Headers,Mux: guardHost (loopback listener only) answers a foreign Host with 421
-    Headers->>Mux: ServeHTTP(w, r)
+    Note over Log,Mux: guardHost (loopback listener only) answers a foreign Host with 421
+    Log->>Mux: ServeHTTP(w, r)
     alt no route matches
         Mux-->>Client: 404 or 405 as text/plain (handler never runs)
     else route matches
@@ -97,11 +97,11 @@ sequenceDiagram
 
 Things to notice:
 
-- **Headers before body.** `safeheaders.Middleware` sets its headers before the mux runs. The
+- **Headers before body.** `safeheaders.Middleware` is the outermost wrapper and sets its headers before the mux runs. The
   response writers (`writeJSON`, `writeProblem`) set `Content-Type`, then call
   `WriteHeader`, then write the body. Headers set after `WriteHeader` are ignored.
-- **The request id is set before anything can fail.** `requestid.Middleware` is the
-  outermost wrapper, so every response has an `X-Request-ID`, even a 421 or a router 404.
+- **The request id is set before anything can fail.** `requestid.Middleware` sits
+  just inside `safeheaders`, outside everything that can answer, so every response has an `X-Request-ID`, even a 421 or a router 404.
   The id travels in `r.Context()`. Log with the `*Context` methods (`slog.ErrorContext(ctx,
   ...)`); a plain `slog.Error` has no context, so it logs without the id.
 - **Errors are values, not exceptions.** Each step returns an `error` and the handler
