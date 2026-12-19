@@ -4,3 +4,6 @@
 !go.sum
 !cmd
 !internal
+# Not build inputs, though the two lines above re-include them.
+**/*_test.go
+**/.env*

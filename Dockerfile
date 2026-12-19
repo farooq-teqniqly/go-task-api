@@ -1,6 +1,9 @@
 # Keep the Go version in step with the go directive in go.mod.
 FROM docker.io/library/golang:1.27.3 AS build
 WORKDIR /src
+# The golang image pins GOTOOLCHAIN=local, which fails the build when go.mod asks for a
+# newer Go than the tag above. auto downloads that toolchain instead.
+ENV GOTOOLCHAIN=auto
 
 # Modules are copied first so a source-only change reuses the downloaded layer.
 COPY go.mod go.sum ./
