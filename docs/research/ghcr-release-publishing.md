@@ -98,8 +98,8 @@ PowerShell, with the token in `$env:CR_PAT`:
 
 ```powershell
 $env:CR_PAT | podman login ghcr.io -u farooq-teqniqly --password-stdin
-podman pull ghcr.io/farooq-teqniqly/go-task-api:1.0.0
-podman run --rm -p 127.0.0.1:8080:8080 ghcr.io/farooq-teqniqly/go-task-api:1.0.0
+podman pull ghcr.io/farooq-teqniqly/go-task-api:0.1.0
+podman run --rm -p 127.0.0.1:8080:8080 ghcr.io/farooq-teqniqly/go-task-api:0.1.0
 ```
 
 `--password-stdin` is documented in [podman login][podman]. The credential is saved
@@ -141,8 +141,8 @@ does not trigger another `on: release` workflow ([GITHUB_TOKEN][token]).
 
 ```bash
 git switch main && git pull
-git tag -a v1.0.0 -m v1.0.0
-git push origin v1.0.0
+git tag -a v0.1.0 -m v0.1.0
+git push origin v0.1.0
 ```
 
 Do not push more than three tags at once; no event is created for them ([events][events]).
@@ -167,7 +167,7 @@ For git tag `v1.2.3` ([metadata-action README][meta]):
 ### Action versions
 
 This repository pins actions to a commit SHA with a version comment (`ci.yaml`), and
-`.github/dependabot.yml` updates the pins. trainfree mostly uses major tags; the draft follows
+`.github/dependabot.yml` updates the pins. trainfree mostly uses major tags; the workflow follows
 this repository. Latest releases, resolved through the GitHub API on 2026-12-19:
 
 | Action | Version | Commit |
@@ -195,7 +195,7 @@ no signed attestation, first version `v0.1.0`.
 
 ### Multi-arch
 
-The draft builds `linux/amd64` only, which covers a typical x86-64 Windows machine with Podman
+The workflow builds `linux/amd64` only, which covers a typical x86-64 Windows machine with Podman
 and x86-64 Linux hosts. For `linux/arm64` too:
 
 - The final image stage and a `CGO_ENABLED=0` Go build suit cross-compiling.

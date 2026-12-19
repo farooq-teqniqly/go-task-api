@@ -306,6 +306,8 @@ Notes:
   `build(deps)` and `ci(deps)` so that squash-merge subjects are already Conventional Commits
   (the local `commit-msg` hook does not run on Dependabot's commits). Each PR runs the same
   checks, including the architecture tests, so an update that breaks them shows up there.
+  `release.yaml` runs only on tags, so an update to an action used only there gets
+  `actionlint` alone and first runs during a release.
 - Dependabot cannot see the tool versions pinned in the `env` blocks of `ci.yaml`
   (`ACTIONLINT_VERSION` with `ACTIONLINT_SHA256`, and `BRUNO_CLI_VERSION`). Bump those by hand.
 
@@ -352,7 +354,8 @@ A public image needs no `imagePullSecrets`. It is built for `linux/amd64` only.
 
 The image sets `REQUIRE_LOOPBACK_HOST=true`, so it answers only requests addressed to
 `localhost` or a loopback IP. `kubectl port-forward` to `localhost` works as is. A request
-through a Service, or an HTTP probe from the kubelet, gets 421. To use a Service or probes,
+through a Service, or an HTTP probe from the kubelet, gets 421. For a probe, keep the check on
+and add `httpHeaders: [{name: Host, value: localhost}]` to its `httpGet`. To use a Service,
 set the variable on the container in the pod spec:
 
 ```yaml
@@ -364,8 +367,9 @@ containers:
         value: "false"
 ```
 
-This turns off the protection against DNS rebinding, and the API has no authentication, so do
-not expose the Service outside your machine.
+This turns off the protection against DNS rebinding, and the API has no authentication, so any
+pod that can reach the Service can act as any owner. Do not expose the Service outside your
+machine, and do not run it in a cluster shared with workloads you do not trust.
 
 ## Commit messages
 
