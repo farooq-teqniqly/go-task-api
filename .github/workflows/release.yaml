@@ -49,12 +49,15 @@ jobs:
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       # A floating tag moves only to the highest stable release in its line, so a patch to
-      # an older line does not take it back.
+      # an older line does not take it back. Tags that "Validate the tag" would reject (not
+      # SemVer, or not on main) do not count.
       - name: Find which floating tags this release moves
         id: order
         run: |
           highest() {
-            git tag --list "$1" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1
+            local line=$1 num='(0|[1-9][0-9]*)'
+            git tag --merged origin/main --list "$line" |
+              grep -E "^v${num}\.${num}\.${num}\$" | sort -V | tail -n 1
           }
           major=${GITHUB_REF_NAME%%.*}
           minor=${GITHUB_REF_NAME%.*}

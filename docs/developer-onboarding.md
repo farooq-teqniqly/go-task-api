@@ -328,7 +328,7 @@ git push origin v0.1.0
 The workflow does not run CI, so check that CI passed on that commit before tagging it.
 
 The image tags drop the `v`. The version itself is always published. `X.Y`, `X` (not for `v0`),
-and `latest` move only when the version is the highest stable git tag in that line, and a
+and `latest` move only when the version is the highest stable git tag on `main` in that line, and a
 prerelease moves none of them; see the workflow's `Derive image tags and labels` step.
 
 Release one version at a time and wait for the run to finish. GitHub keeps only one run
