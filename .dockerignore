@@ -1,0 +1,6 @@
+# Allow list: only what the Dockerfile copies is sent to the build.
+*
+!go.mod
+!go.sum
+!cmd
+!internal

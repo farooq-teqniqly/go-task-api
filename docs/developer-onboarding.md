@@ -27,6 +27,7 @@ commits.
 - **GitHub CLI (`gh`)**, only if you open or merge pull requests.
 - **[Bruno](https://www.usebruno.com/)**, the app or the CLI, only to run the
   [end-to-end tests](#end-to-end-tests-with-bruno).
+- **[Podman](https://podman.io/)**, only to run the API [in a container](#in-a-container).
 - **A C compiler**, only for `go test -race` (the race detector needs cgo). The race
   detector supports only some platforms; check
   [its requirements](https://go.dev/doc/articles/race_detector#Requirements) for yours.
@@ -122,6 +123,21 @@ tests in `internal/openapi` check the document's own route. The mux's own 404 an
 curl -i -X POST localhost:8080/tasks -H "X-Owner-ID: USER-7K2QXM9PZT" \
   -H "Content-Type: application/json" -d '{"title":"try it"}'
 ```
+
+### In a container
+
+The [`Dockerfile`](../Dockerfile) builds a static binary into a distroless, non-root image:
+
+```sh
+podman build -t go-task-api .
+podman run --rm -p 127.0.0.1:8080:8080 go-task-api
+```
+
+The image sets `BIND_HOST=0.0.0.0`, because a published port cannot reach a loopback
+listener inside the container. That also turns off the `Host` check described above, and
+there is still no authentication, so keep the `127.0.0.1:` prefix on `-p`. Without it, the
+port is published on all interfaces. Pass other settings with `-e`, for example
+`-e LOG_LEVEL=debug`. Neither CI nor the git hooks build the image.
 
 ## Running tests
 
