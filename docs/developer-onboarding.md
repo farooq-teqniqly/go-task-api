@@ -29,6 +29,8 @@ commits.
 - **[Bruno](https://www.usebruno.com/)**, the app or the CLI, only to run the
   [end-to-end tests](#end-to-end-tests-with-bruno).
 - **[Podman](https://podman.io/)**, only to run the API [in a container](#in-a-container).
+- **[kind](https://kind.sigs.k8s.io/) and kubectl**, only to run the API
+  [in Kubernetes](running-in-kind.md).
 - **A C compiler**, only for `go test -race` (the race detector needs cgo). The race
   detector supports only some platforms; check
   [its requirements](https://go.dev/doc/articles/race_detector#Requirements) for yours.
@@ -145,6 +147,11 @@ moves the listener away from the published container port. Pass other settings w
 for example `-e LOG_LEVEL=debug`. CI's [`e2e` job](#continuous-integration) builds the image,
 checks that a foreign `Host` gets 421, and runs the Bruno collection against it; the git hooks
 do not build it.
+
+### In Kubernetes
+
+[Running the API in kind](running-in-kind.md) sets up a local cluster and deploys the released
+image or your own build.
 
 ## Running tests
 
@@ -356,26 +363,8 @@ Why, and what GitHub documents about visibility, is in the
 
 ### Running the released image in kind
 
-A public image needs no `imagePullSecrets`. It is built for `linux/amd64` only.
-
-The image sets `REQUIRE_LOOPBACK_HOST=true`, so it answers only requests addressed to
-`localhost` or a loopback IP. `kubectl port-forward` to `localhost` works as is. A request
-through a Service, or an HTTP probe from the kubelet, gets 421. For a probe, keep the check on
-and add `httpHeaders: [{name: Host, value: localhost}]` to its `httpGet`. To use a Service,
-set the variable on the container in the pod spec:
-
-```yaml
-containers:
-  - name: api
-    image: ghcr.io/farooq-teqniqly/go-task-api:0.1.0
-    env:
-      - name: REQUIRE_LOOPBACK_HOST
-        value: "false"
-```
-
-This turns off the protection against DNS rebinding, and the API has no authentication, so any
-pod that can reach the Service can act as any owner. Do not expose the Service outside your
-machine, and do not run it in a cluster shared with workloads you do not trust.
+A public image needs no `imagePullSecrets`. It is built for `linux/amd64` only. See
+[Running the API in kind](running-in-kind.md).
 
 ## Commit messages
 
