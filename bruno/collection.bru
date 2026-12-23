@@ -1,0 +1,6 @@
+script:pre-request {
+  const host = bru.getEnvVar("hostHeader");
+  if (host) {
+    req.setHeader("Host", host);
+  }
+}
