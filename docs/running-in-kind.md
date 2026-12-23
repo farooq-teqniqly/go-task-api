@@ -50,7 +50,7 @@ cloud-provider-kind
 ## Deploy the released image
 
 ```sh
-kubectl apply -f deploy/k8s/base/
+kubectl apply -k deploy/k8s/base
 kubectl rollout status deployment/go-task-api
 kubectl get service go-task-api
 ```
