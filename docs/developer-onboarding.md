@@ -215,6 +215,11 @@ uses `127.0.0.1` rather than `localhost` because the Bruno CLI may try only `::1
 `localhost`, where the API does not listen by default. For another port, add
 `--env-var baseUrl=http://127.0.0.1:9000`.
 
+[`kind.bru`](../bruno/environments/kind.bru) targets the API in a kind cluster; see
+[Running the API in kind](running-in-kind.md). It sets `hostHeader`, which
+[`collection.bru`](../bruno/collection.bru) sends as `Host`; `local` does not set it, so the
+header is left alone.
+
 ## Adding an endpoint
 
 Work test first, so the contract check covers the new route from the start:
