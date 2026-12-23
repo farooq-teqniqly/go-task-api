@@ -4,6 +4,12 @@ A companion to the [developer onboarding guide](developer-onboarding.md). It run
 local [kind](https://kind.sigs.k8s.io/) cluster and exposes it with a `LoadBalancer` Service,
 which [cloud-provider-kind](https://github.com/kubernetes-sigs/cloud-provider-kind) fulfills.
 
+The API has no authentication. The load balancer address is reachable from your host, and any
+pod in the cluster can reach the Service. The `Host` check described in
+[Probes and the Host check](#probes-and-the-host-check) is not access control: a client sets
+that header itself, and `X-Owner-ID` is not verified. Use this setup only on a machine and a
+cluster you trust, and do not publish the address to a network.
+
 ## Contents
 
 - [Prerequisites](#prerequisites)
@@ -55,9 +61,14 @@ kubectl rollout status deployment/go-task-api
 kubectl get service go-task-api
 ```
 
-Once `EXTERNAL-IP` is no longer `<pending>`, call the API at that address. With Podman it is a
-private address (for example `10.89.3.9`), not loopback, so send a `Host` header the API accepts
-(see [Probes and the Host check](#probes-and-the-host-check)):
+Once `EXTERNAL-IP` is no longer `<pending>`, call the API at that address. It is a private
+address (for example `10.89.3.9`), not loopback, so send a `Host` header the API accepts
+(see [Probes and the Host check](#probes-and-the-host-check)).
+
+This was verified on Windows 11 with Podman (a WSL2 machine) and cloud-provider-kind in its
+tunnel mode, where the tool prints `Starting tunnel on 10.89.3.9:8080` and that address is
+reachable directly from the Windows host. On other platforms the address and how you reach it
+may differ; read the address cloud-provider-kind prints.
 
 ```sh
 curl -i -H "Host: localhost" http://<EXTERNAL-IP>:8080/openapi.yaml
@@ -66,10 +77,12 @@ curl -i -H "Host: localhost" http://<EXTERNAL-IP>:8080/openapi.yaml
 The address changes each time cloud-provider-kind restarts, so read it again from
 `kubectl get service go-task-api`.
 
-In PowerShell, use `curl.exe`. The Service finds the pods by the label `app=go-task-api`, so
-keep its name the same as the Deployment's. The image tag is set in
-[`deployment.yaml`](../deploy/k8s/base/deployment.yaml) and the Service is
-[`service.yaml`](../deploy/k8s/base/service.yaml).
+In PowerShell, use `curl.exe`.
+
+The image tag is set in [`deployment.yaml`](../deploy/k8s/base/deployment.yaml) and the Service
+is [`service.yaml`](../deploy/k8s/base/service.yaml). The published image is `linux/amd64` only,
+so on an arm64 machine the pod fails with an exec format error; build and load your own image
+instead (see [Run your own code](#run-your-own-code)).
 
 To check the whole API, run the [Bruno collection](developer-onboarding.md#end-to-end-tests-with-bruno)
 with the `kind` environment. The Service's address changes whenever cloud-provider-kind
@@ -84,11 +97,13 @@ In PowerShell:
 
 ```powershell
 $ip = kubectl get service go-task-api -o jsonpath='{.status.loadBalancer.ingress[0].ip}'
+if (-not $ip) { throw 'EXTERNAL-IP is still pending; is cloud-provider-kind running?' }
 bru run --env kind --env-var baseUrl=http://${ip}:8080
 ```
 
 [`kind.bru`](../bruno/environments/kind.bru) holds a placeholder `baseUrl`, so a run without
-`--env-var` fails instead of calling a stale address.
+`--env-var` fails with a DNS error for `pass-baseUrl-with-env-var.invalid` instead of calling a
+stale address.
 
 The environment also sets `hostHeader: localhost`, which
 [`collection.bru`](../bruno/collection.bru) sends as the `Host` header so the API's Host check
@@ -115,10 +130,17 @@ Delete `go-task-api.tar` afterwards; do not commit it.
 After another change, repeat with a new tag (`dev2`, and so on). Reusing a tag leaves the
 Deployment unchanged, so no new pod starts.
 
+`kubectl set image` and `kubectl set env` change the live Deployment only. Running
+`kubectl apply -k deploy/k8s/base` again reverts them to what the manifests say.
+
 ## Settings and logs
 
+The base manifest sets `LOG_LEVEL=debug`, so the Debug-level access log is on already. To
+change it, edit the value in [`deployment.yaml`](../deploy/k8s/base/deployment.yaml) and apply
+again, or override it on the live Deployment (a later `kubectl apply` reverts that):
+
 ```sh
-kubectl set env deployment/go-task-api LOG_LEVEL=debug   # starts a new pod
+kubectl set env deployment/go-task-api LOG_LEVEL=info   # starts a new pod
 kubectl set env deployment/go-task-api --list
 kubectl logs -f deployment/go-task-api
 ```

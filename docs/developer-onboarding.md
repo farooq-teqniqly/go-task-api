@@ -57,6 +57,7 @@ it, none of the checks below run locally.
 .github/workflows/               GitHub Actions CI
 bruno/                           Bruno collection: end-to-end tests against a running API
 cmd/api/                         composition root; the only place concrete types are wired
+deploy/                          kind cluster config and Kubernetes manifests (see running-in-kind.md)
 internal/<context>/
   domain/                        entities, value objects, repository interfaces
   infrastructure/http/           handlers and request/response DTOs
