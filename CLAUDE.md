@@ -25,6 +25,9 @@ Contexts today: `task_management`, `user_management`. A context must not import 
 context's `domain` package directly; share identifiers as values or introduce an explicit
 anti-corruption seam.
 
+`deploy/` holds deployment config: the kind cluster config and the Kubernetes manifests, used by
+[Running the API in kind](docs/running-in-kind.md). It is not a context and has no Go code.
+
 `bruno/` holds the Bruno collection that tests a running API end to end; see
 [End-to-end tests with Bruno](docs/developer-onboarding.md#end-to-end-tests-with-bruno).
 
