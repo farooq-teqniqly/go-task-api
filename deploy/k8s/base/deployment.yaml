@@ -1,0 +1,62 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: go-task-api
+  labels:
+    app: go-task-api
+spec:
+  # One replica: storage is in memory, so each pod holds its own tasks.
+  replicas: 1
+  selector:
+    matchLabels:
+      app: go-task-api
+  template:
+    metadata:
+      labels:
+        app: go-task-api
+    spec:
+      # The API never calls the Kubernetes API, so it needs no service account token.
+      automountServiceAccountToken: false
+      containers:
+        - name: go-task-api
+          image: ghcr.io/farooq-teqniqly/go-task-api:0.1.0
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: LOG_LEVEL
+              value: debug
+          # The image sets BIND_HOST and REQUIRE_LOOPBACK_HOST. The Host check stays on, so
+          # probes must send a loopback Host or they get 421.
+          readinessProbe:
+            httpGet:
+              path: /openapi.yaml
+              port: http
+              httpHeaders:
+                - name: Host
+                  value: localhost
+          livenessProbe:
+            httpGet:
+              path: /openapi.yaml
+              port: http
+              httpHeaders:
+                - name: Host
+                  value: localhost
+            initialDelaySeconds: 5
+          resources:
+            requests:
+              cpu: 50m
+              memory: 32Mi
+              ephemeral-storage: 16Mi
+            limits:
+              memory: 128Mi
+              ephemeral-storage: 64Mi
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+            seccompProfile:
+              type: RuntimeDefault

@@ -57,6 +57,7 @@ it, none of the checks below run locally.
 .github/workflows/               GitHub Actions CI
 bruno/                           Bruno collection: end-to-end tests against a running API
 cmd/api/                         composition root; the only place concrete types are wired
+deploy/                          kind cluster config and Kubernetes manifests (see running-in-kind.md)
 internal/<context>/
   domain/                        entities, value objects, repository interfaces
   infrastructure/http/           handlers and request/response DTOs
@@ -214,6 +215,11 @@ Start the API first ([Running the API](#running-the-api)), then pick one:
 uses `127.0.0.1` rather than `localhost` because the Bruno CLI may try only `::1` for
 `localhost`, where the API does not listen by default. For another port, add
 `--env-var baseUrl=http://127.0.0.1:9000`.
+
+[`kind.bru`](../bruno/environments/kind.bru) targets the API in a kind cluster; see
+[Running the API in kind](running-in-kind.md). It sets `hostHeader`, which
+[`collection.bru`](../bruno/collection.bru) sends as `Host`; `local` does not set it, so the
+header is left alone.
 
 ## Adding an endpoint
 

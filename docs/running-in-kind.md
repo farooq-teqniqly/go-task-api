@@ -1,8 +1,14 @@
 # Running the API in kind
 
 A companion to the [developer onboarding guide](developer-onboarding.md). It runs the API in a
-local [kind](https://kind.sigs.k8s.io/) cluster, reachable at `http://localhost:8080` with no
-port-forward.
+local [kind](https://kind.sigs.k8s.io/) cluster and exposes it with a `LoadBalancer` Service,
+which [cloud-provider-kind](https://github.com/kubernetes-sigs/cloud-provider-kind) fulfills.
+
+The API has no authentication. The load balancer address is reachable from your host, and any
+pod in the cluster can reach the Service. The `Host` check described in
+[Probes and the Host check](#probes-and-the-host-check) is not access control: a client sets
+that header itself, and `X-Owner-ID` is not verified. Use this setup only on a machine and a
+cluster you trust, and do not publish the address to a network.
 
 ## Contents
 
@@ -21,48 +27,87 @@ port-forward.
   (`podman machine start`).
 - [kind](https://kind.sigs.k8s.io/docs/user/quick-start/#installation).
 - [kubectl](https://kubernetes.io/docs/tasks/tools/).
-- Port 8080 free on your machine. Stop any `go run ./cmd/api` or port-forward first.
+- [cloud-provider-kind](https://github.com/kubernetes-sigs/cloud-provider-kind#install),
+  which gives `LoadBalancer` Services an external address.
 
 ## Create the cluster
 
-A kind node is itself a container, so a NodePort is reachable from your machine only if the
-port is published when the cluster is created. Save this as `kind-config.yaml`:
-
-```yaml
-kind: Cluster
-apiVersion: kind.x-k8s.io/v1alpha4
-nodes:
-  - role: control-plane
-    extraPortMappings:
-      - containerPort: 30910 # the Service's node port
-        hostPort: 8080 # the port on your machine
-        listenAddress: "127.0.0.1"
-```
-
-Keep `listenAddress`. The API has no authentication, and without it the port is published to
-your network.
+The cluster config is [`deploy/kind/cluster.yaml`](../deploy/kind/cluster.yaml): one control-plane
+node and one worker. It pins the node image by digest. Keep the pin: cloud-provider-kind needs
+Kubernetes 1.31 or later, and a kind release can default to an image its own kubeadm config
+format does not support. When you upgrade kind, take a new image and digest from that release's
+notes.
 
 ```sh
-kind create cluster --config kind-config.yaml
+kind create cluster --config deploy/kind/cluster.yaml
+kubectl version
 ```
 
 This creates a cluster named `kind` and points `kubectl` at it. If that cluster already exists,
-it has to be deleted first (see [Clean up](#clean-up)); a port cannot be added to a running one.
+delete it first (see [Clean up](#clean-up)). The server version must be 1.31 or later.
+
+In a second terminal, start cloud-provider-kind and leave it running. It must run for as long
+as you use the Service.
+
+```sh
+cloud-provider-kind
+```
 
 ## Deploy the released image
 
 ```sh
-kubectl create deployment go-task-api --image=ghcr.io/farooq-teqniqly/go-task-api:0.1.0
-kubectl create service nodeport go-task-api --tcp=8080:8080 --node-port=30910
+kubectl apply -k deploy/k8s/base
 kubectl rollout status deployment/go-task-api
-curl -i localhost:8080/openapi.yaml
+kubectl get service go-task-api
 ```
 
-In PowerShell, use `curl.exe`. The Service finds the pods by the label `app=go-task-api`, so
-keep its name the same as the Deployment's.
+Once `EXTERNAL-IP` is no longer `<pending>`, call the API at that address. It is a private
+address (for example `10.89.3.9`), not loopback, so send a `Host` header the API accepts
+(see [Probes and the Host check](#probes-and-the-host-check)).
+
+This was verified on Windows 11 with Podman (a WSL2 machine) and cloud-provider-kind in its
+tunnel mode, where the tool prints `Starting tunnel on 10.89.3.9:8080` and that address is
+reachable directly from the Windows host. On other platforms the address and how you reach it
+may differ; read the address cloud-provider-kind prints.
+
+```sh
+curl -i -H "Host: localhost" http://<EXTERNAL-IP>:8080/openapi.yaml
+```
+
+The address changes each time cloud-provider-kind restarts, so read it again from
+`kubectl get service go-task-api`.
+
+In PowerShell, use `curl.exe`.
+
+The image tag is set in [`deployment.yaml`](../deploy/k8s/base/deployment.yaml) and the Service
+is [`service.yaml`](../deploy/k8s/base/service.yaml). The published image is `linux/amd64` only,
+so on an arm64 machine the pod fails with an exec format error; build and load your own image
+instead (see [Run your own code](#run-your-own-code)).
 
 To check the whole API, run the [Bruno collection](developer-onboarding.md#end-to-end-tests-with-bruno)
-with the `local` environment.
+with the `kind` environment. The Service's address changes whenever cloud-provider-kind
+restarts, so read it from the cluster on each run instead of storing it:
+
+```sh
+cd bruno
+bru run --env kind --env-var baseUrl=http://$(kubectl get service go-task-api -o jsonpath='{.status.loadBalancer.ingress[0].ip}'):8080
+```
+
+In PowerShell:
+
+```powershell
+$ip = kubectl get service go-task-api -o jsonpath='{.status.loadBalancer.ingress[0].ip}'
+if (-not $ip) { throw 'EXTERNAL-IP is still pending; is cloud-provider-kind running?' }
+bru run --env kind --env-var baseUrl=http://${ip}:8080
+```
+
+[`kind.bru`](../bruno/environments/kind.bru) holds a placeholder `baseUrl`, so a run without
+`--env-var` fails with a DNS error for `pass-baseUrl-with-env-var.invalid` instead of calling a
+stale address.
+
+The environment also sets `hostHeader: localhost`, which
+[`collection.bru`](../bruno/collection.bru) sends as the `Host` header so the API's Host check
+passes.
 
 Run one replica, the default. Storage is in memory, so each pod has its own tasks, and they are
 lost when the pod restarts.
@@ -85,10 +130,17 @@ Delete `go-task-api.tar` afterwards; do not commit it.
 After another change, repeat with a new tag (`dev2`, and so on). Reusing a tag leaves the
 Deployment unchanged, so no new pod starts.
 
+`kubectl set image` and `kubectl set env` change the live Deployment only. Running
+`kubectl apply -k deploy/k8s/base` again reverts them to what the manifests say.
+
 ## Settings and logs
 
+The base manifest sets `LOG_LEVEL=debug`, so the Debug-level access log is on already. To
+change it, edit the value in [`deployment.yaml`](../deploy/k8s/base/deployment.yaml) and apply
+again, or override it on the live Deployment (a later `kubectl apply` reverts that):
+
 ```sh
-kubectl set env deployment/go-task-api LOG_LEVEL=debug   # starts a new pod
+kubectl set env deployment/go-task-api LOG_LEVEL=info   # starts a new pod
 kubectl set env deployment/go-task-api --list
 kubectl logs -f deployment/go-task-api
 ```
@@ -98,11 +150,12 @@ kubectl logs -f deployment/go-task-api
 ## Probes and the Host check
 
 The image sets `REQUIRE_LOOPBACK_HOST=true`, so it answers only requests whose `Host` is
-`localhost` or a loopback IP, and returns 421 otherwise. Calls to `localhost:8080` pass, so
-leave the setting alone.
+`localhost` or a loopback IP, and returns 421 otherwise. The `EXTERNAL-IP` is not a loopback
+address, so a call to it gets 421 unless it sends `Host: localhost`. Send the header instead of
+turning the check off.
 
-An HTTP probe from the kubelet gets 421. Keep the check on and add
-`httpHeaders: [{name: Host, value: localhost}]` to the probe's `httpGet`.
+An HTTP probe from the kubelet gets 421 unless it sends a loopback `Host`. The manifest's probes
+set `httpHeaders: [{name: Host, value: localhost}]` on their `httpGet`; keep it if you add a probe.
 
 Calling the Service from another pod, by its Service name, also gets 421. Allowing that takes
 `REQUIRE_LOOPBACK_HOST=false`, which turns off the protection against DNS rebinding, and then
@@ -115,13 +168,14 @@ workloads you do not trust, or expose the Service outside your machine.
 kind delete cluster
 ```
 
-This removes the cluster and everything in it.
+This removes the cluster and everything in it. Stop cloud-provider-kind with Ctrl+C.
 
 ## Troubleshooting
 
 | Symptom | Cause and fix |
 |---------|---------------|
-| Connection refused on `localhost:8080` | The cluster was created without the config above, or the Service's node port is not 30910. Check `podman ps` and `kubectl get service`. |
-| `port is already allocated` or `address already in use` when creating the cluster | Something else holds port 8080. Stop it, or change `hostPort`. |
+| `EXTERNAL-IP` stays `<pending>` | cloud-provider-kind is not running. Start it in a second terminal. |
+| `isIP` or `Failed to install Gateway API CRDs` from cloud-provider-kind | The cluster runs Kubernetes older than 1.31. Recreate it from `deploy/kind/cluster.yaml`. |
+| `failed to init node with kubeadm` ... `old API spec` | The node image is newer than this kind release supports. Use the pinned image. |
 | `ErrImagePull` for a `localhost/...` image | The image was not loaded. Repeat `podman save` and `kind load`. |
 | 421 | See [Probes and the Host check](#probes-and-the-host-check). |
