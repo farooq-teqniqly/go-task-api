@@ -51,7 +51,8 @@ as you use the Service.
 
 On Windows, that terminal must run as administrator (open PowerShell with **Run as
 administrator**). Without it, the Service can still get an `EXTERNAL-IP`, but the tunnel to
-that address does not come up and every request to it times out.
+that address does not come up and every request to it times out. On macOS,
+cloud-provider-kind needs `sudo` and exits with a message without it.
 
 ```sh
 cloud-provider-kind
@@ -182,5 +183,5 @@ This removes the cluster and everything in it. Stop cloud-provider-kind with Ctr
 | `isIP` or `Failed to install Gateway API CRDs` from cloud-provider-kind | The cluster runs Kubernetes older than 1.31. Recreate it from `deploy/kind/cluster.yaml`. |
 | `failed to init node with kubeadm` ... `old API spec` | The node image is newer than this kind release supports. Use the pinned image. |
 | `ErrImagePull` for a `localhost/...` image | The image was not loaded. Repeat `podman save` and `kind load`. |
-| Requests to `EXTERNAL-IP` time out, but the pod is ready and its probes pass | On Windows, cloud-provider-kind is not running as administrator. Stop it and start it again from an administrator terminal, then read the address again. The probes run inside the cluster, so they pass either way. |
+| Requests to `EXTERNAL-IP` time out, but the pod is ready and its probes pass | cloud-provider-kind is not running (the Service keeps its last `EXTERNAL-IP`) or, on Windows, is not running as administrator, in which case it logs `error setting up tunnels`. Start it again, on Windows from an administrator terminal, then read the address again. The probes run inside the cluster, so they pass either way. |
 | 421 | See [Probes and the Host check](#probes-and-the-host-check). |
