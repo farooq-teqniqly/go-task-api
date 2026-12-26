@@ -37,7 +37,7 @@ const (
 func openTaskRepository(ctx context.Context, getenv func(string) string, window time.Duration) (domain.TaskRepository, func(), error) {
 	url := getenv("DATABASE_URL")
 	if url == "" {
-		return in_memory.NewTaskRepository(), func() {}, nil
+		return in_memory.NewTaskRepository(), releaseNothing, nil
 	}
 
 	pool, err := connectPool(ctx, url, window)
@@ -50,6 +50,11 @@ func openTaskRepository(ctx context.Context, getenv func(string) string, window 
 	}
 
 	return postgres.NewTaskRepository(pool), pool.Close, nil
+}
+
+// releaseNothing is the release function of a repository that holds no resources.
+func releaseNothing() {
+	// The in-memory repository owns nothing that needs closing.
 }
 
 func connectPool(ctx context.Context, url string, window time.Duration) (*pgxpool.Pool, error) {
