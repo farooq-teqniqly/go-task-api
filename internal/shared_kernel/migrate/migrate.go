@@ -5,6 +5,7 @@ package migrate
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -100,6 +101,8 @@ func withLock(ctx context.Context, conn *sql.Conn, schema string, fn func() erro
 		// The caller's context may be canceled by now; the lock must still be released.
 		_, unlockErr := conn.ExecContext(context.WithoutCancel(ctx), "SELECT pg_advisory_unlock("+key+")", "migrate:"+schema)
 		if unlockErr != nil {
+			// A connection that still holds the lock must not return to the pool, or every later runner for this schema would wait on it forever.
+			_ = conn.Raw(func(any) error { return driver.ErrBadConn }) // the error only reports that the connection was discarded
 			err = errors.Join(err, fmt.Errorf("releasing migration lock for schema %s: %w", schema, unlockErr))
 		}
 	}()
