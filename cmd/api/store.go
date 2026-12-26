@@ -1,0 +1,114 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/stdlib"
+
+	"github.com/farooq-teqniqly/go-task-api/internal/shared_kernel/migrate"
+	"github.com/farooq-teqniqly/go-task-api/internal/task_management/domain"
+	"github.com/farooq-teqniqly/go-task-api/internal/task_management/infrastructure/in_memory"
+	"github.com/farooq-teqniqly/go-task-api/internal/task_management/infrastructure/postgres"
+)
+
+const (
+	// databaseConnectWindow is how long startup keeps retrying the first connection, so the API
+	// can start alongside a database that is still coming up (compose, a kind pod).
+	databaseConnectWindow = 30 * time.Second
+	initialBackoff        = 250 * time.Millisecond
+	maxBackoff            = 5 * time.Second
+)
+
+// openTaskRepository returns the task repository to serve from and a function that releases it.
+// With DATABASE_URL unset it is the in-memory repository. With it set, it opens a Postgres
+// pool, retries the first connection for up to window, and applies the context's migrations; any
+// failure is an error, and there is no fallback to in-memory, so a misconfigured deployment
+// stops instead of silently losing data on restart.
+func openTaskRepository(ctx context.Context, getenv func(string) string, window time.Duration) (domain.TaskRepository, func(), error) {
+	url := getenv("DATABASE_URL")
+	if url == "" {
+		return in_memory.NewTaskRepository(), func() {}, nil
+	}
+
+	pool, err := connectPool(ctx, url, window)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := migratePool(ctx, pool); err != nil {
+		pool.Close()
+		return nil, nil, err
+	}
+
+	return postgres.NewTaskRepository(pool), pool.Close, nil
+}
+
+func connectPool(ctx context.Context, url string, window time.Duration) (*pgxpool.Pool, error) {
+	// ParseConfig errors can quote the URL, so they are replaced with a message that cannot leak credentials.
+	cfg, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		return nil, errors.New("reading DATABASE_URL: not a valid PostgreSQL connection string")
+	}
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		return nil, fmt.Errorf("opening database pool: %w", err)
+	}
+
+	err = retryWithBackoff(ctx, window, initialBackoff, pool.Ping)
+	if err != nil {
+		pool.Close()
+		return nil, fmt.Errorf("connecting to the database: %w", err)
+	}
+	slog.Info("connected to the database")
+
+	return pool, nil
+}
+
+func migratePool(ctx context.Context, pool *pgxpool.Pool) error {
+	db := stdlib.OpenDBFromPool(pool)
+	defer closeSQL(db)
+
+	if err := migrate.Apply(ctx, db, postgres.Schema, postgres.Migrations()); err != nil {
+		return fmt.Errorf("running database migrations: %w", err)
+	}
+	slog.Info("database migrations applied")
+
+	return nil
+}
+
+// closeSQL closes the database/sql view of the pool. The pool itself stays open for the caller.
+func closeSQL(db *sql.DB) {
+	if err := db.Close(); err != nil {
+		slog.Warn("closing the migration connection", "error", err)
+	}
+}
+
+// retryWithBackoff calls attempt until it succeeds or window has
+// passed, waiting initial, then twice as long each time up to maxBackoff, between calls. Each
+// attempt gets a context that ends with the window, so a hung connection cannot outlast it. The
+// error is the last one attempt returned.
+func retryWithBackoff(ctx context.Context, window, initial time.Duration, attempt func(context.Context) error) error {
+	ctx, cancel := context.WithTimeout(ctx, window)
+	defer cancel()
+
+	delay := initial
+	for n := 1; ; n++ {
+		err := attempt(ctx)
+		if err == nil {
+			return nil
+		}
+		slog.Warn("database not ready, retrying", "attempt", n, "retry_in", delay.String(), "error", err)
+
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("gave up after %d attempts over %s: %w", n, window, err)
+		case <-time.After(delay):
+		}
+		delay = min(delay*2, maxBackoff)
+	}
+}
