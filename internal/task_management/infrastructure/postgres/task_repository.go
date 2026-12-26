@@ -26,6 +26,9 @@ type TaskRepository struct{ pool *pgxpool.Pool }
 // The caller owns pool and closes it.
 func NewTaskRepository(pool *pgxpool.Pool) *TaskRepository { return &TaskRepository{pool: pool} }
 
+// Ping reports whether the database answers, for the API's readiness check.
+func (r *TaskRepository) Ping(ctx context.Context) error { return r.pool.Ping(ctx) }
+
 // Add stores task. It returns domain.ErrTaskRequired if task is nil or has no id, and
 // domain.ErrDuplicateTask if a task with that id is already stored.
 func (r *TaskRepository) Add(ctx context.Context, task *domain.Task) error {

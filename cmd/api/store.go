@@ -13,7 +13,6 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 
 	"github.com/farooq-teqniqly/go-task-api/internal/shared_kernel/migrate"
-	"github.com/farooq-teqniqly/go-task-api/internal/task_management/domain"
 	"github.com/farooq-teqniqly/go-task-api/internal/task_management/infrastructure/postgres"
 )
 
@@ -28,12 +27,12 @@ const (
 	maxBackoff       = 5 * time.Second
 )
 
-// openTaskRepository returns the task repository to serve from and a function that releases it.
+// openTaskRepository returns the store to serve from and a function that releases it.
 // Postgres is the only store: DATABASE_URL must be set, or it is an error. It opens a pool,
 // retries the first connection for up to window, and applies the context's migrations; any
 // failure is an error and there is no fallback, so a misconfigured deployment stops instead of
 // silently losing data on restart.
-func openTaskRepository(ctx context.Context, getenv func(string) string, window time.Duration) (domain.TaskRepository, func(), error) {
+func openTaskRepository(ctx context.Context, getenv func(string) string, window time.Duration) (store, func(), error) {
 	url := getenv("DATABASE_URL")
 	if url == "" {
 		return nil, nil, errors.New("reading DATABASE_URL: DATABASE_URL is required; set it to a postgres:// connection URL")

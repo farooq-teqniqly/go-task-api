@@ -27,9 +27,11 @@ spec:
               value: debug
           # The image sets BIND_HOST and REQUIRE_LOOPBACK_HOST. The Host check stays on, so
           # probes must send a loopback Host or they get 421.
+          # Readiness asks the database through /readyz, so an outage removes the pod from the
+          # Service without restarting it. Liveness stays off the database for that reason.
           readinessProbe:
             httpGet:
-              path: /openapi.yaml
+              path: /readyz
               port: http
               httpHeaders:
                 - name: Host

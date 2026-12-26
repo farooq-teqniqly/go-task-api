@@ -145,6 +145,7 @@ func TestOpenAPI_Operations_DocumentExactlyTheRoutesAndStatuses(t *testing.T) {
 	t.Parallel()
 	want := map[string][]string{
 		"GET /openapi.yaml":         {"200"},
+		"GET /readyz":               {"200", "503"},
 		"POST /tasks":               {"201", "400", "401", "408", "413", "500"},
 		"GET /tasks":                {"200", "401", "500"},
 		"GET /tasks/{id}":           {"200", "400", "401", "404", "500"},

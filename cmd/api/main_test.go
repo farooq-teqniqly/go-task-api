@@ -96,6 +96,18 @@ func TestNewHandler_WiredGraph_ServesTheOpenAPIDocument(t *testing.T) {
 	}
 }
 
+func TestNewHandler_WiredGraph_ReportsTheDatabaseReady(t *testing.T) {
+	t.Parallel()
+	h := postgresHandler(t)
+	rec := httptest.NewRecorder()
+
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+
+	if rec.Code != http.StatusOK {
+		t.Errorf("GET /readyz = %d, want 200; body = %s", rec.Code, rec.Body)
+	}
+}
+
 func TestRun_ContextCancelled_ServesThenShutsDownGracefully(t *testing.T) {
 	t.Parallel()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")

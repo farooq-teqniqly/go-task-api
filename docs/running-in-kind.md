@@ -166,6 +166,9 @@ turning the check off.
 
 An HTTP probe from the kubelet gets 421 unless it sends a loopback `Host`. The manifest's probes
 set `httpHeaders: [{name: Host, value: localhost}]` on their `httpGet`; keep it if you add a probe.
+The readiness probe calls `GET /readyz`, which pings the database: a database outage takes the
+pod out of the Service (503) and puts it back when the database answers, with no restart. The
+liveness probe does not touch the database.
 
 Calling the Service from another pod, by its Service name, also gets 421. Allowing that takes
 `REQUIRE_LOOPBACK_HOST=false`, which turns off the protection against DNS rebinding, and then

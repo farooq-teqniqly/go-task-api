@@ -23,7 +23,7 @@ until you see the whole path.
 | `run` | Wraps the handler it is given in `safeheaders.Middleware` (outermost), `requestid.Middleware`, `accesslog.Middleware` and `guardHost`, serves until the context is cancelled, then shuts down | `TestRun_...`, including access-log wiring |
 | `guardHost` | On a loopback listener, or with `REQUIRE_LOOPBACK_HOST`, rejects a foreign `Host` header | `TestGuardHost_...`, `TestRun_...` |
 | `newServer` | Sets the server's timeouts | `TestNewServer_...` |
-| `newHandler` | Wires the repository, handler, routes and OpenAPI document (the composition root) | `TestNewHandler_...` |
+| `newHandler` | Wires the store, handler, routes, `/readyz` check and OpenAPI document (the composition root) | `TestNewHandler_...` |
 
 ```mermaid
 sequenceDiagram
@@ -38,7 +38,7 @@ sequenceDiagram
     serve->>serve: signal.NotifyContext (Ctrl+C or SIGTERM cancels ctx)
     serve->>serve: requireLoopbackHost, openTaskRepository (DATABASE_URL is required)
     serve->>newHandler: newHandler(time.Now, repo)
-    Note over newHandler: NewTaskHandler(repo, now)<br/>Routes(): the ServeMux<br/>openapi.Mount wraps the routes
+    Note over newHandler: NewTaskHandler(repo, now)<br/>Routes(): the ServeMux<br/>ReadinessHandler.Mount and openapi.Mount wrap the routes
     newHandler-->>serve: http.Handler
     serve->>serve: listenAddr (BIND_HOST, PORT), net.Listen
     serve->>run: run(ctx, listener, handler, logger, requireHost)
@@ -53,8 +53,10 @@ sequenceDiagram
 
 ## One request
 
-The example is `POST /tasks`. `openapi.Mount` sits between `guardHost` and the task routes: it
-answers `/openapi.yaml` itself and passes everything else on, so it is left out of the diagram.
+The example is `POST /tasks`. `openapi.Mount` and `ReadinessHandler.Mount` sit between `guardHost`
+and the task routes: they answer `/openapi.yaml` and `/readyz` themselves and pass everything else
+on, so they are left out of the diagram. `/readyz` pings the database with a 2-second bound and
+answers 200 with no body, or a 503 problem through `writeProblem`; it needs no owner header.
 Every task route has the same shape: parse the owner, parse the
 input, call the domain, call the repository, write a response.
 
@@ -115,7 +117,7 @@ Things to notice:
   fault. Anything else is logged and returned as a generic 500.
 - **The mux's own 404 and 405 skip the problem format.** They are plain text, because the
   mux answers them without calling a handler. Only `requestid`, `accesslog`,
-  `safeheaders`, `guardHost` and `openapi.Mount` have run by then.
+  `safeheaders`, `guardHost`, `openapi.Mount` and `ReadinessHandler.Mount` have run by then.
 
 ## Where this differs from ASP.NET
 
@@ -125,6 +127,7 @@ Things to notice:
 | `ServeMux` | Endpoint routing |
 | `guardHost` | Host Filtering middleware (`AllowedHosts`), limited here to loopback listeners and `REQUIRE_LOOPBACK_HOST` |
 | `openapi.Mount` | `app.MapOpenApi()`, except the document is written by hand and embedded in the binary |
+| `ReadinessHandler` | `MapHealthChecks("/readyz")` with a database check (`AddDbContextCheck`) |
 | `accesslog.Middleware` | `UseHttpLogging` or Serilog's `UseSerilogRequestLogging`, logging at Debug instead of Information |
 | `requestid.Middleware` and `requestid.NewLogHandler` | Middleware that sets `HttpContext.TraceIdentifier`, plus a logging scope that adds it to every `ILogger` entry |
 | `safeheaders.Middleware` | A middleware registered with `app.Use(...)`, written by hand as a function that wraps a handler |
