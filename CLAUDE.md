@@ -40,7 +40,9 @@ only of `domain`; an anti-corruption seam needs a deliberate change to the tests
 
 `internal/testsupport/` is not a context: it starts the real Postgres container tests use (see
 [Container runtime for tests](docs/developer-onboarding.md#container-runtime-for-tests)). Production code must
-not import it; `archtest` enforces that. Tests that touch it need `TESTCONTAINERS_RYUK_DISABLED=true` on Podman.
+not import it; `archtest` enforces that. Tests that touch it need `TESTCONTAINERS_RYUK_DISABLED=true` on Podman; the `pre-push` hook sets it (and
+`DOCKER_HOST` on Windows) when unset, but a manual `go test` does not. See
+[Container runtime for tests](docs/developer-onboarding.md#container-runtime-for-tests).
 
 `internal/openapi/` is not a context: it holds the API's OpenAPI document and serves it.
 
