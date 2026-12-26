@@ -59,6 +59,8 @@ it, none of the checks below run locally.
 ## Project layout
 
 ```text
+.claude/skills/                   repo-local Claude skills: local-review, pr-review-loop
+.editorconfig                    editor settings; LF line endings
 .github/workflows/               GitHub Actions CI
 bruno/                           Bruno collection: end-to-end tests against a running API
 cmd/api/                         composition root; the only place concrete types are wired

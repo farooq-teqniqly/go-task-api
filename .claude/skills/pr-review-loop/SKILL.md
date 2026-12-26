@@ -11,11 +11,12 @@ GraphQL `projectCards` error.
 
 ## Each round
 
-1. **Wait.** Bots post a few minutes after a push. Check CI with
-   `gh pr checks <n>` (it works here) before reading findings.
-2. **Read.** Run [`bot-findings.sh <n>`](bot-findings.sh). It prints, as plain text, every bot
-   inline comment that has no reply yet, the SonarCloud and GitGuardian summary comments, and
-   the check status of the head commit. Qodo's comments are HTML; the script strips the markup,
+1. **Wait.** Bots post a few minutes after a push. Empty output is not "no findings" until
+   the script shows a Qodo summary comment and completed SonarCloud and GitGuardian checks for
+   the head commit; if one is missing, the bot has not run yet, so wait and rerun.
+2. **Read.** Run [`bot-findings.sh <n>`](bot-findings.sh). It prints, as plain text, every
+   inline comment from someone else that you have not replied to, the Qodo, SonarCloud, and
+   GitGuardian summary comments, and the check status of the head commit. Qodo's comments are HTML; the script strips the markup,
    so do not read raw `gh api` output.
 3. **Decide each finding.** Verify it against the code first; bots are sometimes wrong.
    - Real: fix it, with a test first when it is production behavior (see `CLAUDE-baseline.md`).
@@ -31,7 +32,8 @@ GraphQL `projectCards` error.
 
 All of these, on the latest head commit:
 
-- `bot-findings.sh` lists no open inline findings.
+- `bot-findings.sh` lists no open inline findings, and shows the Qodo summary and the check
+  runs described in step 1 (so the bots have actually reported).
 - Every CI check is `success` (or `skipped` for path-filtered jobs); none pending.
 - The `SonarCloud Code Analysis` and `GitGuardian Security Checks` checks pass.
 
