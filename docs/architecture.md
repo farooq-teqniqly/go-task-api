@@ -45,6 +45,7 @@ internal/
   shared_kernel/requestid/           request id middleware and log handler, also shared
   shared_kernel/accesslog/           Debug-level access log middleware, also shared
   shared_kernel/safeheaders/         no-store and nosniff headers middleware, also shared
+  testsupport/                       test-only Postgres container helper; production code must not import it
   openapi/                           the API description, embedded and served
 ```
 
@@ -115,6 +116,7 @@ is held in place.
 | Decision | How it is held in place |
 |----------|-------------------------|
 | `domain/` imports nothing from `infrastructure/`, `cmd/`, `net/http`, `database/sql`, or any third-party module. | Architecture tests in [`arch_test.go`](../internal/archtest/arch_test.go), run by the pre-push hook and CI. `shared_kernel/` is held to the same no-third-party rule, because every domain imports it. They check production files only, not `_test.go` files. |
+| Production code does not import `internal/testsupport`. | Architecture tests in [`arch_test.go`](../internal/archtest/arch_test.go) cover `internal/` and `cmd/`. |
 | A context does not import another context's `domain` package; identifiers cross the boundary as values. `OwnerID` parses the `USER` prefix rather than importing a `UserID`. | Architecture tests in [`arch_test.go`](../internal/archtest/arch_test.go): neither context imports any package of the other, which is stricter than the `domain`-only rule so that a seam cannot appear unnoticed. Adding an anti-corruption seam means changing these tests in the same commit. |
 | `cmd/api/main.go` is the only place that wires concrete types. No globals or `init()` wiring. | Convention; an architecture test in [`arch_test.go`](../internal/archtest/arch_test.go) keeps `infrastructure/http` from importing `infrastructure/in_memory`; `newHandler` is tested to build the same object graph production uses. |
 | Repository interfaces live in `domain/` and do not leak storage types. | The compiler: `var _ domain.TaskRepository = (*TaskRepository)(nil)` fails the build if the adapter drifts from the port. |

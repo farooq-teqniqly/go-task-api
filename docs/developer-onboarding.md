@@ -10,6 +10,7 @@ commits.
 - [Project layout](#project-layout)
 - [Running the API](#running-the-api)
 - [Running tests](#running-tests)
+  - [Container runtime for tests](#container-runtime-for-tests)
 - [End-to-end tests with Bruno](#end-to-end-tests-with-bruno)
 - [Adding an endpoint](#adding-an-endpoint)
 - [Git hooks](#git-hooks)
@@ -28,7 +29,9 @@ commits.
 - **GitHub CLI (`gh`)**, only if you open or merge pull requests.
 - **[Bruno](https://www.usebruno.com/)**, the app or the CLI, only to run the
   [end-to-end tests](#end-to-end-tests-with-bruno).
-- **[Podman](https://podman.io/)**, only to run the API [in a container](#in-a-container).
+- **[Podman](https://podman.io/)** (or another Docker-compatible runtime). `go test ./...` needs one, because
+  tests start a real Postgres; see [Container runtime for tests](#container-runtime-for-tests). It also runs
+  the API [in a container](#in-a-container).
 - **[kind](https://kind.sigs.k8s.io/) and kubectl**, only to run the API
   [in Kubernetes](running-in-kind.md).
 - **A C compiler**, only for `go test -race` (the race detector needs cgo). The race
@@ -64,6 +67,7 @@ internal/<context>/
   infrastructure/in_memory/      repository implementations
 internal/openapi/                hand-written OpenAPI description of the HTTP API, and serving it
 internal/archtest/               tests that enforce the architecture's import rules
+internal/testsupport/            starts the real Postgres container tests use; never imported by production code
 internal/shared_kernel/          technical building blocks shared by all contexts
   domainid/                      PREFIX-BODY Crockford base32 ids, e.g. TASK-7K2QXM9PZT
   requestid/                     X-Request-ID middleware, context accessors, slog handler
@@ -189,6 +193,29 @@ Notes:
 The `pre-push` hook runs `go build ./...` and `go test ./...` for you; it does not run
 `-race` (see [Race detector fails in Git Bash](#race-detector-fails-in-git-bash)).
 
+### Container runtime for tests
+
+Tests that need a database call [`internal/testsupport`](../internal/testsupport), which starts one pinned
+Postgres container per test binary (via [testcontainers-go](https://golang.testcontainers.org/)) and gives
+each test its own empty database. See [ADR 0002](adr/0002-real-postgres-in-tests.md). With no reachable
+container runtime the tests fail with a message; they are never skipped.
+
+On Windows with Podman, start the machine (`podman machine start`) and set one variable before `go test`:
+
+```sh
+export TESTCONTAINERS_RYUK_DISABLED=true
+```
+
+Podman's Windows machine exposes the Docker-compatible named pipe `npipe:////./pipe/docker_engine`, which
+testcontainers finds on its own, so `DOCKER_HOST` is not needed. Ryuk, testcontainers' cleanup sidecar, cannot
+start on Podman (`unable to find network with name or ID bridge`), so it is turned off; the test binary
+removes its container itself when it exits. If the pipe is not found, set
+`DOCKER_HOST=npipe:////./pipe/podman-machine-default`. On Linux with rootless Podman, run
+`systemctl --user enable --now podman.socket`, then set
+`DOCKER_HOST=unix://$XDG_RUNTIME_DIR/podman/podman.sock` and `TESTCONTAINERS_RYUK_DISABLED=true` (Ryuk needs
+the socket mounted into a container, which rootless Podman often refuses). Docker needs no setup, and neither does the GitHub
+Actions runner.
+
 ## End-to-end tests with Bruno
 
 The collection in [`bruno/`](../bruno) calls a running API: it creates a task, lists, gets,
@@ -267,6 +294,7 @@ Hooks live in `.githooks/` and are version controlled.
 
 Notes:
 
+- `pre-push` runs the tests, so it needs a [container runtime](#container-runtime-for-tests) too.
 - `gofmt` rewrites and re-stages files that have no unstaged changes. A partially staged file is
   only checked: if it is unformatted the commit fails, so run `gofmt -w` and re-stage the hunks you want.
 - `go vet` reads the working tree, not the index.
@@ -288,7 +316,7 @@ instead.
 | Job | Does |
 |-----|------|
 | `changes` | On pull requests, detects whether anything that can affect the build changed |
-| `build` | `gofmt -l`, `go vet`, `go build`, `go test` with the race detector and coverage |
+| `build` | `gofmt -l`, `go vet`, `go build`, `go test` with the race detector and coverage; the runner's Docker runs the Postgres test container |
 | `analyze` | After `build` passes, sends the sources and coverage to SonarQube Cloud on a separate runner and waits for the quality gate |
 | `e2e` | Builds the [container image](#in-a-container) with Podman, starts it, checks that a foreign `Host` gets 421, then runs the [Bruno collection](#end-to-end-tests-with-bruno) against it |
 | `workflow-lint` | `actionlint` on the workflows and `shellcheck` on `.githooks/` |
