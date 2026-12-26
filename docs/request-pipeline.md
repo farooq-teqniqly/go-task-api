@@ -19,7 +19,7 @@ until you see the whole path.
 | `serve` | Installs the logger that adds the request id, arranges for Ctrl+C to cancel a context, picks the repository, and opens the listener | `TestServe_...` covers a bad setting; the rest is checked by hand |
 | `requireLoopbackHost` | Reads `REQUIRE_LOOPBACK_HOST`, which keeps the host check on for a wider binding | `TestRequireLoopbackHost_...` |
 | `listenAddr` | Builds the listen address from `BIND_HOST` and `PORT` | `TestListenAddr_...` |
-| `openTaskRepository` | Returns the in-memory repository, or with `DATABASE_URL` set a Postgres one: retries the first connection for about 30 seconds with backoff, applies migrations, and returns an error (no in-memory fallback) if either fails | `TestOpenTaskRepository_...`, `TestRetryWithBackoff_...` |
+| `openTaskRepository` | Returns the Postgres repository and fails if `DATABASE_URL` is unset: retries the first connection for about 30 seconds with backoff, applies migrations, and returns an error (there is no fallback store) if either fails | `TestOpenTaskRepository_...`, `TestRetryWithBackoff_...` |
 | `run` | Wraps the handler it is given in `safeheaders.Middleware` (outermost), `requestid.Middleware`, `accesslog.Middleware` and `guardHost`, serves until the context is cancelled, then shuts down | `TestRun_...`, including access-log wiring |
 | `guardHost` | On a loopback listener, or with `REQUIRE_LOOPBACK_HOST`, rejects a foreign `Host` header | `TestGuardHost_...`, `TestRun_...` |
 | `newServer` | Sets the server's timeouts | `TestNewServer_...` |
@@ -36,7 +36,7 @@ sequenceDiagram
 
     main->>serve: serve()
     serve->>serve: signal.NotifyContext (Ctrl+C or SIGTERM cancels ctx)
-    serve->>serve: requireLoopbackHost, openTaskRepository (DATABASE_URL: in memory when unset)
+    serve->>serve: requireLoopbackHost, openTaskRepository (DATABASE_URL is required)
     serve->>newHandler: newHandler(time.Now, repo)
     Note over newHandler: NewTaskHandler(repo, now)<br/>Routes(): the ServeMux<br/>openapi.Mount wraps the routes
     newHandler-->>serve: http.Handler
@@ -68,7 +68,7 @@ sequenceDiagram
     participant Mux as ServeMux
     participant Handler as TaskHandler.create
     participant Domain as domain
-    participant Repo as in_memory repository
+    participant Repo as postgres repository
     participant Fail as fail and writeProblem
 
     Client->>Server: POST /tasks with X-Owner-ID header and JSON body

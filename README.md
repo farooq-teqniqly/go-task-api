@@ -19,6 +19,12 @@ podman compose up -d
 `docker compose` also works. Add `--profile api` to run the API image against it as well. Details:
 [Using Postgres](docs/developer-onboarding.md#using-postgres).
 
+## Running the tests
+
+`go test ./...` and the `pre-push` hook need a container runtime (Podman or Docker), because the tests
+start a real Postgres. See
+[Container runtime for tests](docs/developer-onboarding.md#container-runtime-for-tests).
+
 ## Continuous integration
 
 GitHub Actions builds, tests, and analyzes changes with SonarQube Cloud. Docs-only pull requests

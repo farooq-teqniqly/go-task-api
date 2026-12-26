@@ -39,9 +39,8 @@ internal/
   task_management/                   bounded context
     domain/                          entities, value objects, repository interface (port)
     infrastructure/http/             HTTP adapter: handlers, DTOs, problem responses
-    infrastructure/in_memory/        storage adapter: implements the repository port
-    infrastructure/postgres/         storage adapter: Postgres repository and the context's migrations, wired in when `DATABASE_URL` is set
-  user_management/                   bounded context (placeholder files only today)
+    infrastructure/postgres/         storage adapter: Postgres repository and the context's migrations
+  user_management/                   bounded context (placeholder files and an in-memory stub today)
   shared_kernel/domainid/            technical building block every context may import
   shared_kernel/requestid/           request id middleware and log handler, also shared
   shared_kernel/accesslog/           Debug-level access log middleware, also shared
@@ -54,7 +53,7 @@ internal/
 Dependencies point inward:
 
 ```
-main ──> http adapter ──> domain <── in_memory adapter
+main ──> http adapter ──> domain <── postgres adapter
   └──────────────────────────────────────┘
 ```
 
@@ -67,10 +66,8 @@ main ──> http adapter ──> domain <── in_memory adapter
   requests into domain calls and domain errors into RFC 9457 problem responses
   ([`problem.go`](../internal/task_management/infrastructure/http/problem.go)).
 - **Storage adapter** --
-  [`in_memory.TaskRepository`](../internal/task_management/infrastructure/in_memory/task_repository.go)
-  is a real implementation of the port, not a test fake.
   [`postgres.TaskRepository`](../internal/task_management/infrastructure/postgres/task_repository.go)
-  is the second implementation; `main.go` uses it when `DATABASE_URL` is set and the in-memory one otherwise; see
+  implements the port; `main.go` requires `DATABASE_URL` and has no other store; see
   [ADR 0001](adr/0001-postgres-is-the-only-store.md).
 - **Composition root** -- [`cmd/api/main.go`](../cmd/api/main.go) is the only place that
   knows which adapter fills which port.
@@ -95,10 +92,10 @@ deliberately does not, and where the choice shows up.
 
 | Characteristic | How the architecture supports it |
 |----------------|----------------------------------|
-| **Testability** | The domain has no I/O, so it is tested directly. Handlers take a repository interface and a clock function (`now func() time.Time`), so tests fix time and use the real in-memory store. `run` in `main.go` takes a listener and a context, so the whole server is started and stopped in a test. Bruno tests exercise a running API end to end. |
+| **Testability** | The domain has no I/O, so it is tested directly. Handlers take a repository interface and a clock function (`now func() time.Time`), so tests fix time and use a real Postgres in a container. `run` in `main.go` takes a listener and a context, so the whole server is started and stopped in a test. Bruno tests exercise a running API end to end. |
 | **Security** | The server binds to loopback by default because there is no authentication yet, and `guardHost` rejects DNS-rebinding requests with 421 there and when `REQUIRE_LOOPBACK_HOST` is set, as the container image does. Server timeouts are set explicitly, request bodies are capped (`maxBodyBytes`), and responses are marked `no-store` and `nosniff`. Every read and delete is scoped to an owner, and another owner's task looks the same as a missing one (404). Unexpected errors reach the client only as a generic 500. |
-| **Reliability** | Value objects validate in their constructors, so an invalid title or id never reaches the domain. `Complete` and `Reopen` are idempotent, so a retried request is safe. The repository returns copies and guards its state with a `sync.RWMutex`; tests run with the race detector. Shutdown is graceful: in-flight requests finish before the process exits. |
-| **Agility (maintainability)** | Bounded contexts and the repository port limit how far a change spreads. Replacing the in-memory store with a database means adding one adapter and changing one line in the composition root. |
+| **Reliability** | Value objects validate in their constructors, so an invalid title or id never reaches the domain. `Complete` and `Reopen` are idempotent, so a retried request is safe. State lives in Postgres, so it survives a restart; tests run with the race detector. Shutdown is graceful: in-flight requests finish before the process exits. |
+| **Agility (maintainability)** | Bounded contexts and the repository port limit how far a change spreads. Replacing the store means adding one adapter and changing one line in the composition root. |
 | **Learnability** | The project is a learning vehicle for a C#/.NET developer. Code comments and docs relate Go idioms to their .NET equivalents, and the docs explain why, not only what. |
 | **Interoperability** | The hand-written [OpenAPI document](../internal/openapi/openapi.yaml) is served at `GET /openapi.yaml`, a contract test keeps it honest, and errors use the standard RFC 9457 problem format. |
 
@@ -106,9 +103,9 @@ deliberately does not, and where the choice shows up.
 
 | Characteristic | Status |
 |----------------|--------|
-| **Scalability, elasticity** | One process with in-memory state; it cannot run as more than one instance. The repository port is the seam where a shared store would go. |
-| **Availability, recoverability, fault tolerance** | State is lost on restart. Acceptable for a learning project, and the first thing a real store would change. |
-| **Performance** | No targets. Lookups are by map index, and listing is a linear scan per owner. |
+| **Scalability, elasticity** | State is in a shared Postgres, so nothing in the code prevents more than one instance; the deployment runs one replica for now. |
+| **Availability, recoverability, fault tolerance** | Postgres keeps state across restarts. Backups, replication, and failover are out of scope. |
+| **Performance** | No targets. |
 | **Concurrency control across requests** | `Save` is last-write-wins with no version check. The conditions for adding optimistic concurrency are recorded in [issue #8](https://github.com/farooq-teqniqly/go-task-api/issues/8). |
 
 ## Decisions
@@ -167,9 +164,9 @@ accepted.
 
 | Choice | Gained | Cost | Why |
 |--------|--------|------|-----|
-| In-memory storage | Fast tests, nothing to install or run | State is lost on restart; one instance only | The project is about Go and domain modeling, not running a database. The repository port is where a real store goes. |
+| Postgres as the only store | State survives restarts; tests exercise the real database | Tests and the pre-push hook need a container runtime | See [ADR 0001](adr/0001-postgres-is-the-only-store.md) and [ADR 0002](adr/0002-real-postgres-in-tests.md). |
 | No service layer | Fewer layers and no pass-through calls | Handlers own load, act, save. A workflow across aggregates, or one that needs a transaction, has no home yet. | Six endpoints and no cross-aggregate workflows give a service layer nothing to coordinate. |
-| Repository takes and returns copies | No caller can change stored state by accident or outside the lock | A copy per read; `Task` may hold only value fields (see its doc comment); `transition` compares before and after so it does not save an unchanged copy | The in-memory store behaves like a real one, so replacing it does not change behavior. |
+| Repository takes and returns copies | No caller can change stored state by accident | `Task` may hold only value fields (see its doc comment); `transition` compares before and after so it does not save an unchanged copy | A row read from the database is a copy anyway, so the domain never shares state with the store. |
 | Last-write-wins `Save` | No versions, no 409 handling | Concurrent changes to one task can lose an update silently | With only a status to change, lost updates rarely matter. [Issue #8](https://github.com/farooq-teqniqly/go-task-api/issues/8) records when to revisit. |
 | `Status` as a plain `Open`/`Done` flag | Less code; transitions never fail and are idempotent | Relies on the exception in [`CLAUDE-domain-driven-design.md`](../CLAUDE-domain-driven-design.md#4-one-type-one-concept). The first state-specific field forces a split into state types that reaches the repository and handlers. | Both states have the same data and the same valid operations. |
 | `X-Owner-ID` header instead of authentication | Owner scoping could be built and tested now | The header proves nothing. Loopback binding and the host guard compensate, so reaching the API from another machine or a container needs `BIND_HOST`. | Owner scoping did not have to wait for an identity provider. |

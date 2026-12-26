@@ -66,7 +66,7 @@ deploy/                          kind cluster config and Kubernetes manifests (s
 internal/<context>/
   domain/                        entities, value objects, repository interfaces
   infrastructure/http/           handlers and request/response DTOs
-  infrastructure/in_memory/      repository implementations
+  infrastructure/in_memory/      in-memory stubs (only user_management has one)
   infrastructure/postgres/       Postgres repository and the context's SQL migrations
 internal/openapi/                hand-written OpenAPI description of the HTTP API, and serving it
 internal/archtest/               tests that enforce the architecture's import rules
@@ -86,7 +86,7 @@ another context's `domain` package directly.
 Underscores in package names (`task_management`, `in_memory`) are intentional. See
 `CLAUDE-baseline.md`.
 
-The `task_management` context is implemented end to end: domain, in-memory repository,
+The `task_management` context is implemented end to end: domain, Postgres repository,
 and HTTP handler, wired in `cmd/api/main.go`. `shared_kernel/domainid`, `requestid`, `accesslog` and `safeheaders` are implemented and
 tested too. The `user_management` files are still placeholders and are not wired in.
 
@@ -95,8 +95,10 @@ rules and guidelines that keep it in shape), see [Architecture](architecture.md)
 
 ## Running the API
 
+The API needs a Postgres, so start the [dev database](#using-postgres) first. Then:
+
 ```sh
-go run ./cmd/api
+DATABASE_URL='postgres://tasks:change-me@127.0.0.1:5432/tasks?sslmode=disable' go run ./cmd/api
 ```
 
 The server listens on `127.0.0.1`, on the port in the `PORT` environment variable (default
@@ -115,14 +117,14 @@ one, and it is not authenticated, so use it to correlate log lines, not as proof
 called), and the server's log entries for that request include it as `request_id`. Logs go to
 stderr as `key=value` text. Set `LOG_LEVEL=debug` (default `info`; an unrecognized value logs a
 warning and uses `info`) to log every request with its id, status and duration:
-`LOG_LEVEL=debug go run ./cmd/api`. Task routes are registered in
+`LOG_LEVEL=debug` in front of the command above. Task routes are registered in
 [`task_handler.go`](../internal/task_management/infrastructure/http/task_handler.go), and
 [`openapi.Mount`](../internal/openapi/openapi.go) serves the OpenAPI document. Errors
 from the task handlers are RFC 9457 `application/problem+json` responses; an unknown path or
 unsupported method gets the router's plain-text 404 or 405. Every response is sent with
 `Cache-Control: no-store`. Timestamps are RFC 3339 in UTC with up to nine fractional-second
-digits (trailing zeros are dropped), so compare them as times, not as strings. Without
-`DATABASE_URL` storage is in memory, so tasks are lost on restart; see [Using Postgres](#using-postgres). For how a request flows through the code, see the
+digits (trailing zeros are dropped), so compare them as times, not as strings. `DATABASE_URL` is
+required, because Postgres is the only store; see [Using Postgres](#using-postgres). For how a request flows through the code, see the
 [request pipeline](request-pipeline.md).
 
 [`openapi.yaml`](../internal/openapi/openapi.yaml) describes the routes, their bodies, and
@@ -139,12 +141,12 @@ curl -i -X POST localhost:8080/tasks -H "X-Owner-ID: USER-7K2QXM9PZT" \
 
 ### Using Postgres
 
-Set `DATABASE_URL` to a PostgreSQL connection string and the API stores tasks there instead of in
-memory, so they survive a restart. At startup it retries the first connection with backoff for about
+Set `DATABASE_URL` to a PostgreSQL connection string. It is required: the API stores tasks in
+Postgres, so they survive a restart, and exits non-zero at startup without it. At startup it retries the first connection with backoff for about
 30 seconds, applies the context's pending migrations (see
 [`openTaskRepository`](../cmd/api/store.go)), and only then listens. If the database cannot be
 reached in that window, or a migration fails, the process exits non-zero with the error; it never
-falls back to in-memory. With `DATABASE_URL` unset the in-memory repository serves, as before.
+falls back to another store.
 
 ```sh
 DATABASE_URL='postgres://user:password@localhost:5432/tasks?sslmode=disable' go run ./cmd/api
@@ -175,8 +177,11 @@ The [`Dockerfile`](../Dockerfile) builds a static binary into a distroless, non-
 
 ```sh
 podman build -t go-task-api .
-podman run --rm -p 127.0.0.1:8080:8080 go-task-api
+podman run --rm -p 127.0.0.1:8080:8080 -e DATABASE_URL=... go-task-api
 ```
+
+The image exits at startup without `DATABASE_URL`. The [compose `api` profile](#using-postgres) sets it
+for you.
 
 The image sets `BIND_HOST=0.0.0.0`, because a published port cannot reach a loopback
 listener inside the container. It also sets `REQUIRE_LOOPBACK_HOST=true`, which keeps the

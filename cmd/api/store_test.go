@@ -17,7 +17,6 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 
 	"github.com/farooq-teqniqly/go-task-api/internal/shared_kernel/migrate"
-	"github.com/farooq-teqniqly/go-task-api/internal/task_management/infrastructure/in_memory"
 	"github.com/farooq-teqniqly/go-task-api/internal/task_management/infrastructure/postgres"
 	"github.com/farooq-teqniqly/go-task-api/internal/testsupport"
 )
@@ -38,17 +37,16 @@ func envWith(databaseURL string) func(string) string {
 	}
 }
 
-func TestOpenTaskRepository_DatabaseURLUnset_ReturnsInMemoryRepository(t *testing.T) {
+func TestOpenTaskRepository_DatabaseURLUnset_ReturnsError(t *testing.T) {
 	t.Parallel()
 
-	repo, closeRepo, err := openTaskRepository(context.Background(), envWith(""), time.Second)
-	if err != nil {
-		t.Fatalf("openTaskRepository() error = %v", err)
-	}
-	t.Cleanup(closeRepo)
+	repo, _, err := openTaskRepository(context.Background(), envWith(""), time.Second)
 
-	if _, ok := repo.(*in_memory.TaskRepository); !ok {
-		t.Errorf("repository = %T, want *in_memory.TaskRepository", repo)
+	if err == nil || !strings.Contains(err.Error(), "DATABASE_URL is required") {
+		t.Errorf("openTaskRepository() error = %v, want one saying DATABASE_URL is required", err)
+	}
+	if repo != nil {
+		t.Errorf("repository = %T, want nil", repo)
 	}
 }
 

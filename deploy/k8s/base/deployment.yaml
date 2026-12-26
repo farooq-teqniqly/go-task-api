@@ -5,7 +5,6 @@ metadata:
   labels:
     app: go-task-api
 spec:
-  # One replica: storage is in memory, so each pod holds its own tasks.
   replicas: 1
   selector:
     matchLabels:

@@ -91,11 +91,23 @@ jobs:
           tags: go-task-api:smoke
           labels: ${{ steps.meta.outputs.labels }}
 
-      # Same checks as the e2e job in ci.yaml, without the Bruno collection.
+      # Same checks as the e2e job in ci.yaml, without the Bruno collection. The API needs
+      # a database to start, so a throwaway Postgres runs beside it; the image tag matches
+      # compose.yaml.
       - name: Smoke-test the image
         run: |
-          docker run --detach --name api --publish 127.0.0.1:8080:8080 go-task-api:smoke
-          trap 'docker logs api' EXIT
+          docker network create smoke
+          docker run --detach --name db --network smoke \
+            --env POSTGRES_USER=smoke --env POSTGRES_PASSWORD=smoke --env POSTGRES_DB=smoke \
+            docker.io/library/postgres:17.6-alpine
+          trap 'docker logs api; docker logs db' EXIT
+          for _ in $(seq 1 30); do
+            docker exec db pg_isready --username smoke --dbname smoke && break
+            sleep 1
+          done
+          docker run --detach --name api --network smoke --publish 127.0.0.1:8080:8080 \
+            --env DATABASE_URL='postgres://smoke:smoke@db:5432/smoke?sslmode=disable' \
+            go-task-api:smoke
 
           curl --silent --show-error --fail --output /dev/null \
             --retry 30 --retry-delay 1 --retry-all-errors \
