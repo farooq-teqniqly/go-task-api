@@ -1,0 +1,45 @@
+# Local development database, plus the API under the `api` profile.
+#
+#   podman compose up -d                  Postgres only; run the API from source
+#   podman compose --profile api up -d    Postgres and the API image
+#
+# Credentials come from the environment or a .env file (see .env.example); there are no
+# defaults, so the database never starts with a known password.
+name: go-task-api
+
+services:
+  db:
+    image: docker.io/library/postgres:17.6-alpine
+    # User and database name are required here. The password is passed through by name from the
+    # environment or .env, and the image refuses to start without one.
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER, see .env.example}
+      POSTGRES_PASSWORD:
+      POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB, see .env.example}
+    # Loopback only: the database password is a development placeholder.
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    # Over TCP (--host): during first-time init the image runs a temporary server that listens on
+    # the unix socket only, and a socket check would release the API too early.
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready --host 127.0.0.1 --username \"$$POSTGRES_USER\" --dbname \"$$POSTGRES_DB\""]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  api:
+    profiles: ["api"]
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}?sslmode=disable
+    # Loopback only, because the API has no authentication.
+    ports:
+      - "127.0.0.1:8080:8080"
+
+volumes:
+  pgdata:
