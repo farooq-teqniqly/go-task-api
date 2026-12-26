@@ -1,0 +1,723 @@
+package postgres_test
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"os"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/farooq-teqniqly/go-task-api/internal/shared_kernel/migrate"
+	"github.com/farooq-teqniqly/go-task-api/internal/task_management/domain"
+	"github.com/farooq-teqniqly/go-task-api/internal/task_management/infrastructure/postgres"
+	"github.com/farooq-teqniqly/go-task-api/internal/testsupport"
+)
+
+var template *testsupport.Template
+
+func TestMain(m *testing.M) {
+	os.Exit(testsupport.RunMain(m, func(pg *testsupport.Postgres) {
+		var err error
+		template, err = pg.NewTemplate(context.Background(), func(ctx context.Context, db *sql.DB) error {
+			return migrate.Apply(ctx, db, postgres.Schema, postgres.Migrations())
+		})
+		if err != nil {
+			panic(err) // a template that cannot be built leaves nothing to test against
+		}
+	}))
+}
+
+var (
+	createdAt   = time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC)
+	completedAt = createdAt.Add(time.Hour)
+	laterAt     = completedAt.Add(time.Hour)
+)
+
+const (
+	ownerA = "USER-7K2QXM9PZT"
+	ownerB = "USER-8M3RYN0QAV"
+)
+
+func openPool(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+	pool, err := pgxpool.New(context.Background(), template.NewDatabase(t))
+	if err != nil {
+		t.Fatalf("opening pool: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	return pool
+}
+
+func newRepo(t *testing.T) *postgres.TaskRepository {
+	t.Helper()
+	return postgres.NewTaskRepository(openPool(t))
+}
+
+func mustTitle(t *testing.T, s string) domain.Title {
+	t.Helper()
+	title, err := domain.NewTitle(s)
+	if err != nil {
+		t.Fatalf("NewTitle(%q) returned error %v", s, err)
+	}
+	return title
+}
+
+func mustOwnerID(t *testing.T, s string) domain.OwnerID {
+	t.Helper()
+	id, err := domain.ParseOwnerID(s)
+	if err != nil {
+		t.Fatalf("ParseOwnerID(%q) returned error %v", s, err)
+	}
+	return id
+}
+
+func newTask(t *testing.T, owner, title string) *domain.Task {
+	t.Helper()
+	task, err := domain.NewTask(mustTitle(t, title), mustOwnerID(t, owner), createdAt)
+	if err != nil {
+		t.Fatalf("NewTask(%q) returned error %v", title, err)
+	}
+	return task
+}
+
+func mustAdd(t *testing.T, repo *postgres.TaskRepository, owner, title string) *domain.Task {
+	t.Helper()
+	task := newTask(t, owner, title)
+	if err := repo.Add(context.Background(), task); err != nil {
+		t.Fatalf("Add(%q) returned error %v", title, err)
+	}
+	return task
+}
+
+func mustSave(t *testing.T, repo *postgres.TaskRepository, task *domain.Task) {
+	t.Helper()
+	if err := repo.Save(context.Background(), task); err != nil {
+		t.Fatalf("Save(%v) returned error %v", task.ID(), err)
+	}
+}
+
+func mustGet(t *testing.T, repo *postgres.TaskRepository, owner domain.OwnerID, id domain.TaskID) *domain.Task {
+	t.Helper()
+	task, err := repo.GetByID(context.Background(), owner, id)
+	if err != nil {
+		t.Fatalf("GetByID(%v) returned error %v", id, err)
+	}
+	return task
+}
+
+func mustDelete(t *testing.T, repo *postgres.TaskRepository, owner domain.OwnerID, id domain.TaskID) {
+	t.Helper()
+	if err := repo.Delete(context.Background(), owner, id); err != nil {
+		t.Fatalf("Delete(%v) returned error %v", id, err)
+	}
+}
+
+func mustList(t *testing.T, repo *postgres.TaskRepository, owner domain.OwnerID) []*domain.Task {
+	t.Helper()
+	tasks, err := repo.List(context.Background(), owner)
+	if err != nil {
+		t.Fatalf("List returned error %v", err)
+	}
+	return tasks
+}
+
+func assertIDs(t *testing.T, got []*domain.Task, want ...*domain.Task) {
+	t.Helper()
+	ids := func(tasks []*domain.Task) []domain.TaskID {
+		out := make([]domain.TaskID, len(tasks))
+		for i, task := range tasks {
+			out[i] = task.ID()
+		}
+		return out
+	}
+	if gotIDs, wantIDs := ids(got), ids(want); !slices.Equal(gotIDs, wantIDs) {
+		t.Fatalf("task ids = %v, want %v", gotIDs, wantIDs)
+	}
+}
+
+func TestTaskRepository_Add_ValidTask_StoresIt(t *testing.T) {
+	t.Parallel()
+	repo := newRepo(t)
+	task := newTask(t, ownerA, "Buy milk")
+	owner := mustOwnerID(t, ownerA)
+
+	err := repo.Add(context.Background(), task)
+
+	if err != nil {
+		t.Fatalf("Add returned error %v", err)
+	}
+	stored := mustGet(t, repo, owner, task.ID())
+	if stored.ID() != task.ID() || stored.Title() != task.Title() || stored.OwnerID() != owner || stored.Status() != domain.Open {
+		t.Errorf("stored task = (%v, %v, %v, %v), want (%v, %v, %v, Open)",
+			stored.ID(), stored.Title(), stored.OwnerID(), stored.Status(), task.ID(), task.Title(), owner)
+	}
+	if !stored.CreatedAt().Equal(createdAt) || !stored.UpdatedAt().Equal(createdAt) {
+		t.Errorf("stored times = (%v, %v), want both %v", stored.CreatedAt(), stored.UpdatedAt(), createdAt)
+	}
+}
+
+func TestTaskRepository_Add_DuplicateID_ReturnsErrDuplicateTaskAndKeepsStoredTask(t *testing.T) {
+	t.Parallel()
+	repo := newRepo(t)
+	task := mustAdd(t, repo, ownerA, "Buy milk")
+	changed := *task
+	changed.Complete(completedAt)
+
+	err := repo.Add(context.Background(), &changed)
+
+	if !errors.Is(err, domain.ErrDuplicateTask) {
+		t.Fatalf("Add error = %v, want %v", err, domain.ErrDuplicateTask)
+	}
+	owner := mustOwnerID(t, ownerA)
+	if got := mustGet(t, repo, owner, task.ID()); got.Status() != domain.Open {
+		t.Errorf("stored Status() = %v, want Open", got.Status())
+	}
+	assertIDs(t, mustList(t, repo, owner), task)
+}
+
+func TestTaskRepository_Add_DuplicateIDOfAnotherOwner_ReturnsErrDuplicateTask(t *testing.T) {
+	t.Parallel()
+	repo := newRepo(t)
+	task := mustAdd(t, repo, ownerA, "Buy milk")
+	stolen, err := domain.RestoreTask(domain.StoredTask{
+		ID: task.ID(), Title: task.Title(), Status: domain.Open,
+		OwnerID: mustOwnerID(t, ownerB), CreatedAt: createdAt, UpdatedAt: createdAt,
+	})
+	if err != nil {
+		t.Fatalf("RestoreTask returned error %v", err)
+	}
+
+	err = repo.Add(context.Background(), stolen)
+
+	if !errors.Is(err, domain.ErrDuplicateTask) {
+		t.Fatalf("Add error = %v, want %v", err, domain.ErrDuplicateTask)
+	}
+	assertIDs(t, mustList(t, repo, mustOwnerID(t, ownerA)), task)
+}
+
+func TestTaskRepository_AddAndSave_MissingTask_ReturnsErrTaskRequiredAndStoresNothing(t *testing.T) {
+	t.Parallel()
+
+	tasks := []struct {
+		name string
+		task *domain.Task
+	}{
+		{name: "nil task", task: nil},
+		{name: "zero-value task", task: &domain.Task{}},
+	}
+	calls := []struct {
+		name string
+		call func(*postgres.TaskRepository, *domain.Task) error
+	}{
+		{name: "Add", call: func(repo *postgres.TaskRepository, task *domain.Task) error {
+			return repo.Add(context.Background(), task)
+		}},
+		{name: "Save", call: func(repo *postgres.TaskRepository, task *domain.Task) error {
+			return repo.Save(context.Background(), task)
+		}},
+	}
+
+	for _, c := range calls {
+		for _, tc := range tasks {
+			t.Run(c.name+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
+				repo := newRepo(t)
+
+				err := c.call(repo, tc.task)
+
+				if !errors.Is(err, domain.ErrTaskRequired) {
+					t.Fatalf("error = %v, want %v", err, domain.ErrTaskRequired)
+				}
+				if got := mustList(t, repo, mustOwnerID(t, ownerA)); len(got) != 0 {
+					t.Errorf("List() has %d tasks, want 0", len(got))
+				}
+			})
+		}
+	}
+}
+
+func TestTaskRepository_DoneContext_ReturnsContextErrorWithoutTouchingStorage(t *testing.T) {
+	t.Parallel()
+	owner := mustOwnerID(t, ownerA)
+	expired := func() (context.Context, context.CancelFunc) {
+		return context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	}
+	cancelled := func() (context.Context, context.CancelFunc) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		return ctx, cancel
+	}
+
+	contexts := []struct {
+		name string
+		make func() (context.Context, context.CancelFunc)
+		want error
+	}{
+		{name: "cancelled", make: cancelled, want: context.Canceled},
+		{name: "deadline exceeded", make: expired, want: context.DeadlineExceeded},
+	}
+	calls := []struct {
+		name string
+		call func(context.Context, *postgres.TaskRepository, *domain.Task) error
+	}{
+		{name: "Add", call: func(ctx context.Context, repo *postgres.TaskRepository, _ *domain.Task) error {
+			return repo.Add(ctx, newTask(t, ownerA, "Other"))
+		}},
+		{name: "Save", call: func(ctx context.Context, repo *postgres.TaskRepository, existing *domain.Task) error {
+			changed := *existing
+			changed.Complete(completedAt)
+			return repo.Save(ctx, &changed)
+		}},
+		{name: "Delete", call: func(ctx context.Context, repo *postgres.TaskRepository, existing *domain.Task) error {
+			return repo.Delete(ctx, owner, existing.ID())
+		}},
+		{name: "GetByID", call: func(ctx context.Context, repo *postgres.TaskRepository, existing *domain.Task) error {
+			_, err := repo.GetByID(ctx, owner, existing.ID())
+			return err
+		}},
+		{name: "List", call: func(ctx context.Context, repo *postgres.TaskRepository, _ *domain.Task) error {
+			_, err := repo.List(ctx, owner)
+			return err
+		}},
+	}
+
+	for _, c := range contexts {
+		for _, tc := range calls {
+			t.Run(c.name+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
+				repo := newRepo(t)
+				existing := mustAdd(t, repo, ownerA, "Buy milk")
+				ctx, cancel := c.make()
+				defer cancel()
+
+				err := tc.call(ctx, repo, existing)
+
+				if !errors.Is(err, c.want) {
+					t.Fatalf("error = %v, want %v", err, c.want)
+				}
+				assertIDs(t, mustList(t, repo, owner), existing)
+				if got := mustGet(t, repo, owner, existing.ID()); got.Status() != domain.Open {
+					t.Errorf("stored Status() = %v, want Open", got.Status())
+				}
+			})
+		}
+	}
+}
+
+func TestTaskRepository_UnknownID_ReturnsErrTaskNotFound(t *testing.T) {
+	t.Parallel()
+	owner := mustOwnerID(t, ownerA)
+
+	repos := []struct {
+		name    string
+		prepare func(*testing.T, *postgres.TaskRepository) []*domain.Task
+	}{
+		{name: "empty repository", prepare: func(*testing.T, *postgres.TaskRepository) []*domain.Task { return nil }},
+		{name: "repository with a task", prepare: func(t *testing.T, repo *postgres.TaskRepository) []*domain.Task {
+			return []*domain.Task{mustAdd(t, repo, ownerA, "Buy milk")}
+		}},
+	}
+	calls := []struct {
+		name string
+		call func(*testing.T, *postgres.TaskRepository) error
+	}{
+		{name: "Delete", call: func(_ *testing.T, repo *postgres.TaskRepository) error {
+			return repo.Delete(context.Background(), owner, domain.NewTaskID())
+		}},
+		{name: "GetByID", call: func(_ *testing.T, repo *postgres.TaskRepository) error {
+			_, err := repo.GetByID(context.Background(), owner, domain.NewTaskID())
+			return err
+		}},
+		{name: "Save", call: func(t *testing.T, repo *postgres.TaskRepository) error {
+			return repo.Save(context.Background(), newTask(t, ownerA, "Never added"))
+		}},
+	}
+
+	for _, r := range repos {
+		for _, c := range calls {
+			t.Run(r.name+"/"+c.name, func(t *testing.T) {
+				t.Parallel()
+				repo := newRepo(t)
+				existing := r.prepare(t, repo)
+
+				err := c.call(t, repo)
+
+				if !errors.Is(err, domain.ErrTaskNotFound) {
+					t.Fatalf("error = %v, want %v", err, domain.ErrTaskNotFound)
+				}
+				assertIDs(t, mustList(t, repo, owner), existing...)
+			})
+		}
+	}
+}
+
+func TestTaskRepository_OtherOwnersTask_ReturnsErrTaskNotFoundAndKeepsTask(t *testing.T) {
+	t.Parallel()
+	other := mustOwnerID(t, ownerB)
+
+	calls := []struct {
+		name string
+		call func(*postgres.TaskRepository, *domain.Task) error
+	}{
+		{name: "Delete", call: func(repo *postgres.TaskRepository, task *domain.Task) error {
+			return repo.Delete(context.Background(), other, task.ID())
+		}},
+		{name: "GetByID", call: func(repo *postgres.TaskRepository, task *domain.Task) error {
+			_, err := repo.GetByID(context.Background(), other, task.ID())
+			return err
+		}},
+		{name: "Save", call: func(repo *postgres.TaskRepository, task *domain.Task) error {
+			hijacked, err := domain.RestoreTask(domain.StoredTask{
+				ID: task.ID(), Title: mustTitle(t, "Hijacked"), Status: domain.Done,
+				OwnerID: other, CreatedAt: createdAt, UpdatedAt: completedAt,
+			})
+			if err != nil {
+				return err
+			}
+			return repo.Save(context.Background(), hijacked)
+		}},
+	}
+
+	for _, tc := range calls {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			repo := newRepo(t)
+			task := mustAdd(t, repo, ownerA, "Buy milk")
+
+			err := tc.call(repo, task)
+
+			if !errors.Is(err, domain.ErrTaskNotFound) {
+				t.Fatalf("error = %v, want %v", err, domain.ErrTaskNotFound)
+			}
+			got := mustGet(t, repo, mustOwnerID(t, ownerA), task.ID())
+			if got.Title() != task.Title() || got.Status() != domain.Open {
+				t.Errorf("stored task = (%v, %v), want (%v, Open)", got.Title(), got.Status(), task.Title())
+			}
+			if tasks := mustList(t, repo, other); len(tasks) != 0 {
+				t.Errorf("other owner's List() has %d tasks, want 0", len(tasks))
+			}
+		})
+	}
+}
+
+func TestTaskRepository_ZeroOwner_ReturnsErrOwnerIDRequired(t *testing.T) {
+	t.Parallel()
+	zero := domain.OwnerID{}
+
+	calls := []struct {
+		name string
+		call func(*postgres.TaskRepository, domain.TaskID) error
+	}{
+		{name: "Delete", call: func(repo *postgres.TaskRepository, id domain.TaskID) error {
+			return repo.Delete(context.Background(), zero, id)
+		}},
+		{name: "GetByID", call: func(repo *postgres.TaskRepository, id domain.TaskID) error {
+			_, err := repo.GetByID(context.Background(), zero, id)
+			return err
+		}},
+		{name: "List", call: func(repo *postgres.TaskRepository, _ domain.TaskID) error {
+			_, err := repo.List(context.Background(), zero)
+			return err
+		}},
+	}
+
+	for _, tc := range calls {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			repo := newRepo(t)
+			task := mustAdd(t, repo, ownerA, "Buy milk")
+
+			err := tc.call(repo, task.ID())
+
+			if !errors.Is(err, domain.ErrOwnerIDRequired) {
+				t.Fatalf("error = %v, want %v", err, domain.ErrOwnerIDRequired)
+			}
+			assertIDs(t, mustList(t, repo, mustOwnerID(t, ownerA)), task)
+		})
+	}
+}
+
+func TestTaskRepository_CallerChangesTask_StoredTaskUnchanged(t *testing.T) {
+	t.Parallel()
+	owner := mustOwnerID(t, ownerA)
+
+	tests := []struct {
+		name  string
+		fetch func(*testing.T, *postgres.TaskRepository) *domain.Task
+	}{
+		{name: "task passed to Add", fetch: func(t *testing.T, repo *postgres.TaskRepository) *domain.Task {
+			return mustAdd(t, repo, ownerA, "Buy milk")
+		}},
+		{name: "task passed to Save", fetch: func(t *testing.T, repo *postgres.TaskRepository) *domain.Task {
+			task := mustAdd(t, repo, ownerA, "Buy milk")
+			mustSave(t, repo, task)
+			return task
+		}},
+		{name: "task returned by GetByID", fetch: func(t *testing.T, repo *postgres.TaskRepository) *domain.Task {
+			task := mustAdd(t, repo, ownerA, "Buy milk")
+			return mustGet(t, repo, owner, task.ID())
+		}},
+		{name: "task returned by List", fetch: func(t *testing.T, repo *postgres.TaskRepository) *domain.Task {
+			mustAdd(t, repo, ownerA, "Buy milk")
+			return mustList(t, repo, owner)[0]
+		}},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			repo := newRepo(t)
+			held := tc.fetch(t, repo)
+
+			held.Complete(completedAt)
+
+			stored := mustGet(t, repo, owner, held.ID())
+			if stored.Status() != domain.Open || !stored.UpdatedAt().Equal(createdAt) {
+				t.Errorf("stored task = (%v, %v), want (Open, %v)", stored.Status(), stored.UpdatedAt(), createdAt)
+			}
+		})
+	}
+}
+
+func TestTaskRepository_Delete_ExistingTask_RemovesOnlyThatTask(t *testing.T) {
+	t.Parallel()
+	repo := newRepo(t)
+	owner := mustOwnerID(t, ownerA)
+	first := mustAdd(t, repo, ownerA, "First")
+	second := mustAdd(t, repo, ownerA, "Second")
+	third := mustAdd(t, repo, ownerA, "Third")
+
+	err := repo.Delete(context.Background(), owner, second.ID())
+
+	if err != nil {
+		t.Fatalf("Delete returned error %v", err)
+	}
+	if _, err := repo.GetByID(context.Background(), owner, second.ID()); !errors.Is(err, domain.ErrTaskNotFound) {
+		t.Errorf("GetByID(deleted) error = %v, want %v", err, domain.ErrTaskNotFound)
+	}
+	assertIDs(t, mustList(t, repo, owner), first, third)
+	if got := mustGet(t, repo, owner, third.ID()); got.Title() != third.Title() {
+		t.Errorf("GetByID(third) Title() = %v, want %v", got.Title(), third.Title())
+	}
+}
+
+func TestTaskRepository_List_NoTasksForOwner_ReturnsEmptySlice(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		seed func(*testing.T, *postgres.TaskRepository)
+	}{
+		{name: "empty repository", seed: func(*testing.T, *postgres.TaskRepository) {}},
+		{name: "only another owner has tasks", seed: func(t *testing.T, repo *postgres.TaskRepository) {
+			mustAdd(t, repo, ownerB, "Not yours")
+		}},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			repo := newRepo(t)
+			tc.seed(t, repo)
+
+			got, err := repo.List(context.Background(), mustOwnerID(t, ownerA))
+
+			if err != nil {
+				t.Fatalf("List returned error %v", err)
+			}
+			if got == nil || len(got) != 0 {
+				t.Fatalf("List() = %#v, want an empty non-nil slice", got)
+			}
+		})
+	}
+}
+
+func TestTaskRepository_List_SeveralOwners_ReturnsOnlyThatOwnersTasksInInsertionOrder(t *testing.T) {
+	t.Parallel()
+	repo := newRepo(t)
+	first := mustAdd(t, repo, ownerA, "First")
+	otherFirst := mustAdd(t, repo, ownerB, "Other first")
+	second := mustAdd(t, repo, ownerA, "Second")
+	otherSecond := mustAdd(t, repo, ownerB, "Other second")
+	third := mustAdd(t, repo, ownerA, "Third")
+
+	gotA := mustList(t, repo, mustOwnerID(t, ownerA))
+	gotB := mustList(t, repo, mustOwnerID(t, ownerB))
+
+	assertIDs(t, gotA, first, second, third)
+	assertIDs(t, gotB, otherFirst, otherSecond)
+}
+
+func TestTaskRepository_Save_ChangedStatus_StoresIt(t *testing.T) {
+	t.Parallel()
+	repo := newRepo(t)
+	owner := mustOwnerID(t, ownerA)
+	task := mustAdd(t, repo, ownerA, "Buy milk")
+
+	tests := []struct {
+		name          string
+		change        func(*domain.Task)
+		wantStatus    domain.Status
+		wantUpdatedAt time.Time
+	}{
+		{name: "complete", change: func(task *domain.Task) { task.Complete(completedAt) }, wantStatus: domain.Done, wantUpdatedAt: completedAt},
+		{name: "reopen", change: func(task *domain.Task) { task.Reopen(laterAt) }, wantStatus: domain.Open, wantUpdatedAt: laterAt},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.change(task)
+
+			err := repo.Save(context.Background(), task)
+
+			if err != nil {
+				t.Fatalf("Save returned error %v", err)
+			}
+			stored := mustGet(t, repo, owner, task.ID())
+			if stored.Status() != tc.wantStatus || !stored.UpdatedAt().Equal(tc.wantUpdatedAt) {
+				t.Errorf("stored task = (%v, %v), want (%v, %v)", stored.Status(), stored.UpdatedAt(), tc.wantStatus, tc.wantUpdatedAt)
+			}
+		})
+	}
+}
+
+func TestTaskRepository_Save_StaleCopy_LastWriteWins(t *testing.T) {
+	t.Parallel()
+	repo := newRepo(t)
+	owner := mustOwnerID(t, ownerA)
+	task := mustAdd(t, repo, ownerA, "Buy milk")
+	first, second := mustGet(t, repo, owner, task.ID()), mustGet(t, repo, owner, task.ID())
+	first.Complete(completedAt)
+	mustSave(t, repo, first)
+
+	err := repo.Save(context.Background(), second)
+
+	if err != nil {
+		t.Fatalf("Save returned error %v", err)
+	}
+	if got := mustGet(t, repo, owner, task.ID()); got.Status() != domain.Open {
+		t.Errorf("stored Status() = %v, want Open", got.Status())
+	}
+}
+
+func TestTaskRepository_Save_ExistingTask_KeepsInsertionOrder(t *testing.T) {
+	t.Parallel()
+	repo := newRepo(t)
+	first := mustAdd(t, repo, ownerA, "First")
+	second := mustAdd(t, repo, ownerA, "Second")
+	first.Complete(completedAt)
+
+	mustSave(t, repo, first)
+
+	assertIDs(t, mustList(t, repo, mustOwnerID(t, ownerA)), first, second)
+}
+
+func TestTaskRepository_Save_DeletedTask_ReturnsErrTaskNotFoundAndDoesNotResurrectIt(t *testing.T) {
+	t.Parallel()
+	repo := newRepo(t)
+	owner := mustOwnerID(t, ownerA)
+	task := mustAdd(t, repo, ownerA, "Buy milk")
+	mustDelete(t, repo, owner, task.ID())
+	task.Complete(completedAt)
+
+	err := repo.Save(context.Background(), task)
+
+	if !errors.Is(err, domain.ErrTaskNotFound) {
+		t.Fatalf("Save error = %v, want %v", err, domain.ErrTaskNotFound)
+	}
+	if _, err := repo.GetByID(context.Background(), owner, task.ID()); !errors.Is(err, domain.ErrTaskNotFound) {
+		t.Errorf("GetByID error = %v, want %v", err, domain.ErrTaskNotFound)
+	}
+	if got := mustList(t, repo, owner); len(got) != 0 {
+		t.Errorf("List() has %d tasks, want 0", len(got))
+	}
+}
+
+func TestTaskRepository_ConcurrentUse_KeepsEveryTask(t *testing.T) {
+	t.Parallel()
+	const workers = 20
+	repo := newRepo(t)
+	ctx := context.Background()
+	owner := mustOwnerID(t, ownerA)
+	errs := make(chan error, workers)
+	var wg sync.WaitGroup
+	shared := mustAdd(t, repo, ownerA, "Contended")
+
+	for i := range workers {
+		created, discarded := newTask(t, ownerA, "Buy milk"), newTask(t, ownerA, "Discard me")
+		wg.Go(func() {
+			contended, err := repo.GetByID(ctx, owner, shared.ID())
+			if err != nil {
+				errs <- err
+				return
+			}
+			if i%2 == 0 {
+				contended.Complete(completedAt)
+			} else {
+				contended.Reopen(completedAt)
+			}
+			if err := repo.Save(ctx, contended); err != nil {
+				errs <- err
+				return
+			}
+			for _, task := range []*domain.Task{created, discarded} {
+				if err := repo.Add(ctx, task); err != nil {
+					errs <- err
+					return
+				}
+			}
+			if err := repo.Delete(ctx, owner, discarded.ID()); err != nil {
+				errs <- err
+				return
+			}
+			created.Complete(completedAt)
+			if err := repo.Save(ctx, created); err != nil {
+				errs <- err
+				return
+			}
+			if _, err := repo.List(ctx, owner); err != nil {
+				errs <- err
+			}
+		})
+	}
+	wg.Wait()
+	close(errs)
+
+	for err := range errs {
+		t.Errorf("concurrent call returned error %v", err)
+	}
+	tasks := mustList(t, repo, owner)
+	if len(tasks) != workers+1 {
+		t.Fatalf("List() has %d tasks, want %d", len(tasks), workers+1)
+	}
+	for _, task := range tasks {
+		if task.ID() != shared.ID() && task.Status() != domain.Done {
+			t.Errorf("task %v Status() = %v, want Done", task.ID(), task.Status())
+		}
+	}
+}
+
+func TestTaskRepository_Add_TimeWithNanoseconds_ReadsBackEqual(t *testing.T) {
+	t.Parallel()
+	repo := newRepo(t)
+	owner := mustOwnerID(t, ownerA)
+	task, err := domain.NewTask(mustTitle(t, "Buy milk"), owner, createdAt.Add(123456789*time.Nanosecond))
+	if err != nil {
+		t.Fatalf("NewTask returned error %v", err)
+	}
+	task.Complete(completedAt.Add(987654321 * time.Nanosecond))
+	if err := repo.Add(context.Background(), task); err != nil {
+		t.Fatalf("Add returned error %v", err)
+	}
+
+	got := mustGet(t, repo, owner, task.ID())
+
+	if !got.CreatedAt().Equal(task.CreatedAt()) || !got.UpdatedAt().Equal(task.UpdatedAt()) {
+		t.Errorf("times = (%v, %v), want (%v, %v)", got.CreatedAt(), got.UpdatedAt(), task.CreatedAt(), task.UpdatedAt())
+	}
+}

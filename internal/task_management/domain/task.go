@@ -10,7 +10,7 @@ import (
 )
 
 var (
-	// ErrCreatedAtRequired is returned by NewTask when the creation time is the zero time.
+	// ErrCreatedAtRequired is returned by NewTask and RestoreTask when the creation time is the zero time.
 	ErrCreatedAtRequired = errors.New("creation time is required")
 	// ErrUnknownStatus is returned when a status is neither Open nor Done.
 	ErrUnknownStatus = errors.New("unknown status")
@@ -51,6 +51,9 @@ func ParseStatus(s string) (Status, error) {
 // Task is a to-do item owned by a single user. Its status changes only through Complete
 // and Reopen.
 //
+// Times are truncated to microseconds, the precision of a Postgres timestamptz, so a task
+// reads back from any repository exactly as it was stored.
+//
 // Repositories copy a Task by value to keep stored state apart from the caller's pointer.
 // That is safe only while every field is a value, so a field that holds a slice, map or
 // pointer needs an explicit copy in each repository first.
@@ -76,6 +79,7 @@ func NewTask(title Title, owner OwnerID, now time.Time) (*Task, error) {
 	if now.IsZero() {
 		return nil, ErrCreatedAtRequired
 	}
+	now = now.Truncate(time.Microsecond)
 	return &Task{
 		id:        NewTaskID(),
 		title:     title,
@@ -129,6 +133,7 @@ func (t *Task) Reopen(at time.Time) {
 }
 
 func (t *Task) touch(at time.Time) {
+	at = at.Truncate(time.Microsecond)
 	if at.Before(t.updatedAt) {
 		return
 	}

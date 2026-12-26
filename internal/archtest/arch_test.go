@@ -104,6 +104,18 @@ func TestHTTPAdapter_HasNoImportOfInMemoryAdapter(t *testing.T) {
 	archunit.AssertPasses(t, rule, nil)
 }
 
+func TestHTTPAdapter_HasNoImportOfPostgresAdapter(t *testing.T) {
+	t.Parallel()
+
+	rule := archunit.ProjectFiles(nil).
+		InFolder("internal/*/infrastructure/http/**").
+		ShouldNot().
+		DependOnFiles().
+		InFolder("internal/*/infrastructure/postgres/**")
+
+	archunit.AssertPasses(t, rule, nil)
+}
+
 func TestInternal_HasNoImportOfTestSupport(t *testing.T) {
 	t.Parallel()
 

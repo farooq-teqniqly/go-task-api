@@ -65,6 +65,7 @@ internal/<context>/
   domain/                        entities, value objects, repository interfaces
   infrastructure/http/           handlers and request/response DTOs
   infrastructure/in_memory/      repository implementations
+  infrastructure/postgres/       Postgres repository and the context's SQL migrations
 internal/openapi/                hand-written OpenAPI description of the HTTP API, and serving it
 internal/archtest/               tests that enforce the architecture's import rules
 internal/testsupport/            starts the real Postgres container tests use; never imported by production code
@@ -209,7 +210,9 @@ export TESTCONTAINERS_RYUK_DISABLED=true
 ```
 
 Podman's Windows machine exposes the Docker-compatible named pipe `npipe:////./pipe/docker_engine`, which
-testcontainers finds on its own, so `DOCKER_HOST` is not needed. Ryuk, testcontainers' cleanup sidecar, cannot
+testcontainers usually finds on its own. When it has to guess it sometimes picks a rootless socket and fails with
+`rootless Docker is not supported on Windows`; setting `DOCKER_HOST=npipe:////./pipe/docker_engine` avoids that.
+The `pre-push` hook sets both variables for you when they are unset (Ryuk only if `podman` is on `PATH`). Ryuk, testcontainers' cleanup sidecar, cannot
 start on Podman (`unable to find network with name or ID bridge`), so it is turned off; the test binary
 removes its container itself when it exits. If the pipe is not found, set
 `DOCKER_HOST=npipe:////./pipe/podman-machine-default`. On Linux with rootless Podman, run
