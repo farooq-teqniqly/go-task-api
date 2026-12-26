@@ -73,6 +73,7 @@ internal/shared_kernel/          technical building blocks shared by all context
   requestid/                     X-Request-ID middleware, context accessors, slog handler
   accesslog/                     Debug-level one-line-per-request log
   safeheaders/                   Cache-Control no-store and nosniff on every routed response
+  migrate/                       applies a context's embedded SQL files to its own Postgres schema, one lock per schema
 ```
 
 Current bounded contexts: `task_management` and `user_management`. Dependencies point
@@ -197,7 +198,8 @@ The `pre-push` hook runs `go build ./...` and `go test ./...` for you; it does n
 
 Tests that need a database call [`internal/testsupport`](../internal/testsupport), which starts one pinned
 Postgres container per test binary (via [testcontainers-go](https://golang.testcontainers.org/)) and gives
-each test its own empty database. See [ADR 0002](adr/0002-real-postgres-in-tests.md). With no reachable
+each test its own empty database, or a clone of a template database you prepared once (for example by running
+migrations; see `Postgres.NewTemplate`). See [ADR 0002](adr/0002-real-postgres-in-tests.md). With no reachable
 container runtime the tests fail with a message; they are never skipped.
 
 On Windows with Podman, start the machine (`podman machine start`) and set one variable before `go test`:

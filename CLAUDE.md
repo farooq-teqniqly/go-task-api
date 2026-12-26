@@ -52,6 +52,9 @@ domain concepts. Keep it small: a type that belongs to one context lives in that
   reserved for `user_management` user ids, and `task_management`'s `OwnerID` parses it
   today ahead of that context's `UserID`. When `UserID` is added, it must use the same
   prefix.
+- `shared_kernel/migrate` -- applies a context's embedded `NNNN_name.sql` files to that context's own
+  Postgres schema under an advisory lock. It takes the schema name and files as arguments and holds no
+  context's SQL.
 - `shared_kernel/requestid` -- `X-Request-ID` middleware, context accessors, and the slog
   handler that adds `request_id` to log entries; `shared_kernel/accesslog` -- the Debug-level
   access log; `shared_kernel/safeheaders` -- `Cache-Control: no-store` and `nosniff` on every
