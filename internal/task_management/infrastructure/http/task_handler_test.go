@@ -116,8 +116,8 @@ func TestTaskHandler_Create_ValidRequest_ReturnsCreatedTask(t *testing.T) {
 		Title:     "Write the handler",
 		Status:    "open",
 		OwnerID:   ownerA,
-		CreatedAt: "2026-01-02T03:04:05.123456789Z",
-		UpdatedAt: "2026-01-02T03:04:05.123456789Z",
+		CreatedAt: "2026-01-02T03:04:05.123456Z",
+		UpdatedAt: "2026-01-02T03:04:05.123456Z",
 	}
 	if got != want {
 		t.Errorf("body = %+v, want %+v", got, want)

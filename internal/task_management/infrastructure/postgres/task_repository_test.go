@@ -699,3 +699,23 @@ func TestTaskRepository_ConcurrentUse_KeepsEveryTask(t *testing.T) {
 		}
 	}
 }
+
+func TestTaskRepository_Add_TimeWithNanoseconds_ReadsBackEqual(t *testing.T) {
+	t.Parallel()
+	repo := newRepo(t)
+	owner := mustOwnerID(t, ownerA)
+	task, err := domain.NewTask(mustTitle(t, "Buy milk"), owner, createdAt.Add(123456789*time.Nanosecond))
+	if err != nil {
+		t.Fatalf("NewTask returned error %v", err)
+	}
+	task.Complete(completedAt.Add(987654321 * time.Nanosecond))
+	if err := repo.Add(context.Background(), task); err != nil {
+		t.Fatalf("Add returned error %v", err)
+	}
+
+	got := mustGet(t, repo, owner, task.ID())
+
+	if !got.CreatedAt().Equal(task.CreatedAt()) || !got.UpdatedAt().Equal(task.UpdatedAt()) {
+		t.Errorf("times = (%v, %v), want (%v, %v)", got.CreatedAt(), got.UpdatedAt(), task.CreatedAt(), task.UpdatedAt())
+	}
+}

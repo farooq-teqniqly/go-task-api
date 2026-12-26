@@ -69,3 +69,49 @@ func TestRestoreTask_InvalidValue_ReturnsError(t *testing.T) {
 		})
 	}
 }
+
+func TestTask_TimesWithNanoseconds_AreTruncatedToMicroseconds(t *testing.T) {
+	t.Parallel()
+	precise := createdAt.Add(123456789 * time.Nanosecond)
+	want := createdAt.Add(123456 * time.Microsecond)
+	later := precise.Add(time.Hour)
+	wantLater := want.Add(time.Hour)
+
+	tests := []struct {
+		name          string
+		build         func(*testing.T) *domain.Task
+		wantCreatedAt time.Time
+		wantUpdatedAt time.Time
+	}{
+		{name: "NewTask", build: func(t *testing.T) *domain.Task {
+			task, err := domain.NewTask(mustTitle(t, "Buy milk"), mustOwnerID(t, "USER-7K2QXM9PZT"), precise)
+			if err != nil {
+				t.Fatalf("NewTask returned error %v", err)
+			}
+			return task
+		}, wantCreatedAt: want, wantUpdatedAt: want},
+		{name: "Complete", build: func(t *testing.T) *domain.Task {
+			task := newOpenTask(t)
+			task.Complete(later)
+			return task
+		}, wantCreatedAt: createdAt, wantUpdatedAt: wantLater},
+		{name: "Reopen", build: func(t *testing.T) *domain.Task {
+			task := newOpenTask(t)
+			task.Complete(completedAt)
+			task.Reopen(later)
+			return task
+		}, wantCreatedAt: createdAt, wantUpdatedAt: wantLater},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			task := tc.build(t)
+
+			if task.CreatedAt() != tc.wantCreatedAt || task.UpdatedAt() != tc.wantUpdatedAt {
+				t.Errorf("times = (%v, %v), want (%v, %v)", task.CreatedAt(), task.UpdatedAt(), tc.wantCreatedAt, tc.wantUpdatedAt)
+			}
+		})
+	}
+}
