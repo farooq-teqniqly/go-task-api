@@ -103,3 +103,27 @@ func TestHTTPAdapter_HasNoImportOfInMemoryAdapter(t *testing.T) {
 
 	archunit.AssertPasses(t, rule, nil)
 }
+
+func TestInternal_HasNoImportOfTestSupport(t *testing.T) {
+	t.Parallel()
+
+	rule := archunit.ProjectFiles(nil).
+		InFolder("internal/**").
+		ShouldNot().
+		DependOnFiles().
+		InFolder("internal/testsupport/**")
+
+	archunit.AssertPasses(t, rule, nil)
+}
+
+func TestCmd_HasNoImportOfTestSupport(t *testing.T) {
+	t.Parallel()
+
+	rule := archunit.ProjectFiles(nil).
+		InFolder("cmd/**").
+		ShouldNot().
+		DependOnFiles().
+		InFolder("internal/testsupport/**")
+
+	archunit.AssertPasses(t, rule, nil)
+}
