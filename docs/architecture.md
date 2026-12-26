@@ -45,6 +45,7 @@ internal/
   shared_kernel/requestid/           request id middleware and log handler, also shared
   shared_kernel/accesslog/           Debug-level access log middleware, also shared
   shared_kernel/safeheaders/         no-store and nosniff headers middleware, also shared
+  shared_kernel/migrate/             applies a context's embedded SQL migrations to its own Postgres schema
   testsupport/                       test-only Postgres container helper; production code must not import it
   openapi/                           the API description, embedded and served
 ```

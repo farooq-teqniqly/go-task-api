@@ -102,23 +102,97 @@ func (p *Postgres) Terminate(ctx context.Context) error {
 // database when t finishes.
 func (p *Postgres) NewDatabase(t testing.TB) string {
 	t.Helper()
-	ctx := context.Background()
-	name := fmt.Sprintf("test_%d", p.next.Add(1))
-	quoted := pgx.Identifier{name}.Sanitize()
 
-	if _, err := p.db.ExecContext(ctx, "CREATE DATABASE "+quoted); err != nil { // NOSONAR: quoted is a pgx-sanitized identifier built from a counter; DDL cannot be parameterized
+	return p.createForTest(t, "")
+}
+
+// createForTest creates a database for t, cloned from template when it is not empty, and drops
+// it when t finishes.
+func (p *Postgres) createForTest(t testing.TB, template string) string {
+	t.Helper()
+	ctx := context.Background()
+	name := p.nextName("test")
+
+	if err := p.create(ctx, name, template); err != nil {
 		t.Fatalf("creating database %s: %v", name, err)
 	}
 	t.Cleanup(func() {
-		if _, err := p.db.ExecContext(ctx, "DROP DATABASE "+quoted+" WITH (FORCE)"); err != nil { // NOSONAR: same sanitized identifier
+		if err := p.drop(ctx, name); err != nil {
 			t.Errorf("dropping database %s: %v", name, err)
 		}
 	})
 
+	return p.dsn(name)
+}
+
+func (p *Postgres) nextName(prefix string) string {
+	return fmt.Sprintf("%s_%d", prefix, p.next.Add(1))
+}
+
+func (p *Postgres) dsn(name string) string {
 	u := *p.base
 	u.Path = "/" + name
 
 	return u.String()
+}
+
+// create makes the database name, a copy of template when template is not empty. name and
+// template are built from a counter and a prefix; DDL cannot be parameterized, so both are
+// quoted as identifiers.
+func (p *Postgres) create(ctx context.Context, name, template string) error {
+	stmt := "CREATE DATABASE " + pgx.Identifier{name}.Sanitize()
+	if template != "" {
+		stmt += " TEMPLATE " + pgx.Identifier{template}.Sanitize()
+	}
+	_, err := p.db.ExecContext(ctx, stmt) // NOSONAR: sanitized identifiers built from a counter
+
+	return err
+}
+
+func (p *Postgres) drop(ctx context.Context, name string) error {
+	_, err := p.db.ExecContext(ctx, "DROP DATABASE "+pgx.Identifier{name}.Sanitize()+" WITH (FORCE)") // NOSONAR: same sanitized identifier
+
+	return err
+}
+
+// Template is a database prepared once, typically by running migrations, that each test clones.
+// Cloning copies the files of an existing database, which is much cheaper than rerunning the
+// preparation for every test.
+type Template struct {
+	pg   *Postgres
+	name string
+}
+
+// NewTemplate creates a database, runs prepare against it, and returns a Template whose clones
+// start with whatever prepare left behind. prepare receives a connection pool that is closed
+// when it returns, because Postgres refuses to clone a database that has open connections. The
+// template lives until the container is removed.
+func (p *Postgres) NewTemplate(ctx context.Context, prepare func(context.Context, *sql.DB) error) (*Template, error) {
+	name := p.nextName("template")
+	if err := p.create(ctx, name, ""); err != nil {
+		return nil, fmt.Errorf("creating template database %s: %w", name, err)
+	}
+
+	if err := p.prepare(ctx, name, prepare); err != nil {
+		return nil, errors.Join(fmt.Errorf("preparing template database %s: %w", name, err), p.drop(ctx, name))
+	}
+
+	return &Template{pg: p, name: name}, nil
+}
+
+func (p *Postgres) prepare(ctx context.Context, name string, prepare func(context.Context, *sql.DB) error) error {
+	// sql.Open only validates the driver name; it opens no connection.
+	db, _ := sql.Open("pgx", p.dsn(name))
+
+	return errors.Join(prepare(ctx, db), db.Close())
+}
+
+// NewDatabase clones the template into a database for t, returns its connection string, and
+// drops the clone when t finishes.
+func (tp *Template) NewDatabase(t testing.TB) string {
+	t.Helper()
+
+	return tp.pg.createForTest(t, tp.name)
 }
 
 // RunMain starts the shared container, passes it to set, runs the package's tests, and removes
