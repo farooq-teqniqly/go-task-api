@@ -68,6 +68,20 @@ command -v go >/dev/null 2>&1 || {
 	exit 1
 }
 
+# The suite starts real Postgres containers (see docs/developer-onboarding.md#container-runtime-for-tests).
+# Git runs this hook outside the interactive shell setup, so give the runtime the settings it needs;
+# a value already in the environment always wins. Podman cannot start testcontainers' Ryuk sidecar.
+if [ -z "${TESTCONTAINERS_RYUK_DISABLED:-}" ] && command -v podman >/dev/null 2>&1; then
+	export TESTCONTAINERS_RYUK_DISABLED=true
+fi
+# On Windows, testcontainers sometimes guesses a rootless socket ("rootless Docker is not supported
+# on Windows") when it has to find the runtime itself, which fails a push at random. Name the pipe.
+case "$(uname -s)" in
+MINGW* | MSYS* | CYGWIN*)
+	[ -n "${DOCKER_HOST:-}" ] || export DOCKER_HOST=npipe:////./pipe/docker_engine
+	;;
+esac
+
 status=0
 while IFS= read -r sha; do
 	[ -z "$sha" ] && continue
