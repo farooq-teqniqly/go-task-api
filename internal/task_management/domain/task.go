@@ -10,7 +10,7 @@ import (
 )
 
 var (
-	// ErrCreatedAtRequired is returned by NewTask when the creation time is the zero time.
+	// ErrCreatedAtRequired is returned by NewTask and RestoreTask when the creation time is the zero time.
 	ErrCreatedAtRequired = errors.New("creation time is required")
 	// ErrUnknownStatus is returned when a status is neither Open nor Done.
 	ErrUnknownStatus = errors.New("unknown status")

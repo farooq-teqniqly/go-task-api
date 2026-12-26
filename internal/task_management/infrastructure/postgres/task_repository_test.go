@@ -568,17 +568,19 @@ func TestTaskRepository_Save_ChangedStatus_StoresIt(t *testing.T) {
 	}
 
 	for _, tc := range tests {
-		tc.change(task)
+		t.Run(tc.name, func(t *testing.T) {
+			tc.change(task)
 
-		err := repo.Save(context.Background(), task)
+			err := repo.Save(context.Background(), task)
 
-		if err != nil {
-			t.Fatalf("%s: Save returned error %v", tc.name, err)
-		}
-		stored := mustGet(t, repo, owner, task.ID())
-		if stored.Status() != tc.wantStatus || !stored.UpdatedAt().Equal(tc.wantUpdatedAt) {
-			t.Errorf("%s: stored task = (%v, %v), want (%v, %v)", tc.name, stored.Status(), stored.UpdatedAt(), tc.wantStatus, tc.wantUpdatedAt)
-		}
+			if err != nil {
+				t.Fatalf("Save returned error %v", err)
+			}
+			stored := mustGet(t, repo, owner, task.ID())
+			if stored.Status() != tc.wantStatus || !stored.UpdatedAt().Equal(tc.wantUpdatedAt) {
+				t.Errorf("stored task = (%v, %v), want (%v, %v)", stored.Status(), stored.UpdatedAt(), tc.wantStatus, tc.wantUpdatedAt)
+			}
+		})
 	}
 }
 

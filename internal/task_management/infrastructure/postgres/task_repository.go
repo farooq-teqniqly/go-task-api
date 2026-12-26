@@ -51,7 +51,7 @@ func (r *TaskRepository) Add(ctx context.Context, task *domain.Task) error {
 
 // Save replaces the stored task that has the same id and owner, last write wins. It returns
 // domain.ErrTaskRequired if task is nil or has no id, and domain.ErrTaskNotFound if there is
-// no such stored task, so a deleted task is never recreated.
+// no such stored task, so a deleted task is never recreated. The creation time never changes.
 func (r *TaskRepository) Save(ctx context.Context, task *domain.Task) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -61,9 +61,9 @@ func (r *TaskRepository) Save(ctx context.Context, task *domain.Task) error {
 	}
 
 	res, err := r.db.ExecContext(ctx,
-		"UPDATE "+Schema+".tasks SET title = $3, status = $4, created_at = $5, updated_at = $6 WHERE id = $1 AND owner_id = $2",
+		"UPDATE "+Schema+".tasks SET title = $3, status = $4, updated_at = $5 WHERE id = $1 AND owner_id = $2",
 		task.ID().String(), task.OwnerID().String(), task.Title().String(), task.Status().String(),
-		task.CreatedAt(), task.UpdatedAt())
+		task.UpdatedAt())
 	if err != nil {
 		return fmt.Errorf("saving task %s: %w", task.ID(), err)
 	}
