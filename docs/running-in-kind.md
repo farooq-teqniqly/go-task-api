@@ -79,11 +79,8 @@ support package; a test fails if it does not.
 
 ## Deploy
 
-> The image tag in [`deployment.yaml`](../deploy/k8s/base/deployment.yaml) is a release that
-> predates Postgres becoming the only store, and it exits at startup without `DATABASE_URL`.
-> Until a release includes that change, the working path is your own build: do
-> [Run your own code](#run-your-own-code) right after the `apply` below. Treat the released
-> image as unverified with this setup.
+The image tag in [`deployment.yaml`](../deploy/k8s/base/deployment.yaml) is the first release that
+requires Postgres (0.2.0). To run your own code instead, see [Run your own code](#run-your-own-code).
 
 ```sh
 kubectl apply -k deploy/k8s/base

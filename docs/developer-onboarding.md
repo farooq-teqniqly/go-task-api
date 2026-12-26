@@ -199,7 +199,7 @@ collection against it; the git hooks do not build it.
 ### In Kubernetes
 
 [Running the API in kind](running-in-kind.md) sets up a local cluster with Postgres and
-deploys the API against it (your own build until a release includes Postgres support).
+deploys the API against it, from the released image or your own build.
 
 ## Running tests
 
