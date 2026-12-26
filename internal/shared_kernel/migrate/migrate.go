@@ -4,25 +4,32 @@ package migrate
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"database/sql/driver"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
 	"regexp"
 	"sort"
 	"strconv"
+	"time"
 )
 
 var (
-	schemaName = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+	schemaName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)
 	fileName   = regexp.MustCompile(`^(\d+)_[A-Za-z0-9_]+\.sql$`)
 )
 
+// unlockTimeout bounds releasing the lock, which runs after the caller's context may be done.
+const unlockTimeout = 10 * time.Second
+
 type migration struct {
-	version int64
-	file    string
-	sql     string
+	version  int64
+	file     string
+	sql      string
+	checksum string
 }
 
 // Apply creates schema if needed and applies, in version order, every migration in migrations
@@ -35,7 +42,7 @@ type migration struct {
 // its number; versions applied before it stay applied.
 func Apply(ctx context.Context, db *sql.DB, schema string, migrations fs.FS) error {
 	if !schemaName.MatchString(schema) {
-		return fmt.Errorf("invalid schema name %q: want lowercase letters, digits and underscores, starting with a letter", schema)
+		return fmt.Errorf("invalid schema name %q: want 1 to 63 lowercase letters, digits and underscores, starting with a letter", schema)
 	}
 
 	pending, err := load(migrations)
@@ -81,7 +88,8 @@ func load(migrations fs.FS) ([]migration, error) {
 		if err != nil {
 			return nil, fmt.Errorf("reading migration file %q: %w", e.Name(), err)
 		}
-		all = append(all, migration{version: version, file: e.Name(), sql: string(body)})
+		sum := sha256.Sum256(body)
+		all = append(all, migration{version: version, file: e.Name(), sql: string(body), checksum: hex.EncodeToString(sum[:])})
 	}
 	if len(all) == 0 {
 		return nil, errors.New("no migration files found")
@@ -98,8 +106,10 @@ func withLock(ctx context.Context, conn *sql.Conn, schema string, fn func() erro
 		return fmt.Errorf("taking migration lock for schema %s: %w", schema, err)
 	}
 	defer func() {
-		// The caller's context may be canceled by now; the lock must still be released.
-		_, unlockErr := conn.ExecContext(context.WithoutCancel(ctx), "SELECT pg_advisory_unlock("+key+")", "migrate:"+schema)
+		// The caller's context may be done by now; the lock must still be released, but not forever.
+		unlockCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), unlockTimeout)
+		defer cancel()
+		_, unlockErr := conn.ExecContext(unlockCtx, "SELECT pg_advisory_unlock("+key+")", "migrate:"+schema)
 		if unlockErr != nil {
 			// A connection that still holds the lock must not return to the pool, or every later runner for this schema would wait on it forever.
 			_ = conn.Raw(func(any) error { return driver.ErrBadConn }) // the error only reports that the connection was discarded
@@ -115,7 +125,7 @@ func run(ctx context.Context, conn *sql.Conn, schema string, all []migration) er
 
 	setup := "CREATE SCHEMA IF NOT EXISTS " + quoted + ";" +
 		"CREATE TABLE IF NOT EXISTS " + quoted + ".schema_migrations (" +
-		"version bigint PRIMARY KEY, name text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())"
+		"version bigint PRIMARY KEY, name text NOT NULL, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())"
 	if _, err := conn.ExecContext(ctx, setup); err != nil { // NOSONAR: quoted is validated by schemaName; DDL cannot be parameterized
 		return fmt.Errorf("preparing schema %s: %w", schema, err)
 	}
@@ -126,7 +136,11 @@ func run(ctx context.Context, conn *sql.Conn, schema string, all []migration) er
 	}
 
 	for _, m := range all {
-		if applied[m.version] {
+		if rec, done := applied[m.version]; done {
+			if rec.name != m.file || rec.checksum != m.checksum {
+				return fmt.Errorf("version %d (%s) was applied as %s with different content; applied migrations must not change",
+					m.version, m.file, rec.name)
+			}
 			continue
 		}
 		if err := applyOne(ctx, conn, quoted, m); err != nil {
@@ -137,20 +151,23 @@ func run(ctx context.Context, conn *sql.Conn, schema string, all []migration) er
 	return nil
 }
 
-func appliedVersions(ctx context.Context, conn *sql.Conn, quoted string) (map[int64]bool, error) {
-	rows, err := conn.QueryContext(ctx, "SELECT version FROM "+quoted+".schema_migrations") // NOSONAR: validated identifier
+type record struct{ name, checksum string }
+
+func appliedVersions(ctx context.Context, conn *sql.Conn, quoted string) (map[int64]record, error) {
+	rows, err := conn.QueryContext(ctx, "SELECT version, name, checksum FROM "+quoted+".schema_migrations") // NOSONAR: validated identifier
 	if err != nil {
 		return nil, fmt.Errorf("reading applied versions: %w", err)
 	}
 	defer rows.Close() //nolint:errcheck // rows.Err below reports any failure that matters
 
-	applied := map[int64]bool{}
+	applied := map[int64]record{}
 	for rows.Next() {
 		var v int64
-		if err := rows.Scan(&v); err != nil {
+		var rec record
+		if err := rows.Scan(&v, &rec.name, &rec.checksum); err != nil {
 			return nil, fmt.Errorf("reading applied versions: %w", err)
 		}
-		applied[v] = true
+		applied[v] = rec
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("reading applied versions: %w", err)
@@ -178,7 +195,7 @@ func applyOne(ctx context.Context, conn *sql.Conn, quoted string, m migration) (
 		return err
 	}
 	_, err = tx.ExecContext(ctx,
-		"INSERT INTO "+quoted+".schema_migrations (version, name) VALUES ($1, $2)", m.version, m.file) // NOSONAR: validated identifier
+		"INSERT INTO "+quoted+".schema_migrations (version, name, checksum) VALUES ($1, $2, $3)", m.version, m.file, m.checksum) // NOSONAR: validated identifier
 	if err != nil {
 		return err
 	}

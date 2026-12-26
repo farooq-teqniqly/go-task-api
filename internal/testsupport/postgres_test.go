@@ -134,3 +134,32 @@ func TestNewTemplate_PrepareFails_ReturnsError(t *testing.T) {
 		t.Error("NewTemplate returned a template alongside an error")
 	}
 }
+
+func TestNewTemplate_PrepareFailsAfterCancel_DropsTemplateDatabase(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(context.Background())
+	var name string
+
+	_, err := pg.NewTemplate(ctx, func(ctx context.Context, db *sql.DB) error {
+		if err := db.QueryRowContext(ctx, "SELECT current_database()").Scan(&name); err != nil {
+			return err
+		}
+		cancel()
+
+		return ctx.Err()
+	})
+
+	if err == nil {
+		t.Fatal("NewTemplate succeeded, want error")
+	}
+	var remaining int
+	admin := openDB(t, pg.NewDatabase(t))
+	queryErr := admin.QueryRowContext(context.Background(),
+		"SELECT count(*) FROM pg_database WHERE datname = $1", name).Scan(&remaining)
+	if queryErr != nil {
+		t.Fatalf("querying pg_database: %v", queryErr)
+	}
+	if remaining != 0 {
+		t.Errorf("template database %s still exists after failed preparation", name)
+	}
+}

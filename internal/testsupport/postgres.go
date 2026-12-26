@@ -25,7 +25,10 @@ import (
 // PostgresImage is the pinned Postgres image every test binary starts.
 const PostgresImage = "docker.io/library/postgres:17.6-alpine"
 
-const startupTimeout = 2 * time.Minute
+const (
+	startupTimeout = 2 * time.Minute
+	dropTimeout    = 30 * time.Second
+)
 
 // Postgres is one running Postgres container. It hands each test its own empty database.
 type Postgres struct {
@@ -174,7 +177,11 @@ func (p *Postgres) NewTemplate(ctx context.Context, prepare func(context.Context
 	}
 
 	if err := p.prepare(ctx, name, prepare); err != nil {
-		return nil, errors.Join(fmt.Errorf("preparing template database %s: %w", name, err), p.drop(ctx, name))
+		// prepare may have failed because ctx is done, so the cleanup must not depend on it.
+		dropCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dropTimeout)
+		defer cancel()
+
+		return nil, errors.Join(fmt.Errorf("preparing template database %s: %w", name, err), p.drop(dropCtx, name))
 	}
 
 	return &Template{pg: p, name: name}, nil

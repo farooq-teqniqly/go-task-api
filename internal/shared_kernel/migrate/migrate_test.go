@@ -180,6 +180,7 @@ func TestApply_InvalidInput_ReturnsError(t *testing.T) {
 	}{
 		{"empty schema", "", fstest.MapFS{"0001_a.sql": sqlFile(createItems)}},
 		{"schema with quote", `a"b`, fstest.MapFS{"0001_a.sql": sqlFile(createItems)}},
+		{"schema over 63 bytes", strings.Repeat("a", 64), fstest.MapFS{"0001_a.sql": sqlFile(createItems)}},
 		{"file without version", "tasks", fstest.MapFS{"create_items.sql": sqlFile(createItems)}},
 		{"zero version", "tasks", fstest.MapFS{"0000_a.sql": sqlFile(createItems)}},
 		{"duplicate version", "tasks", fstest.MapFS{
@@ -210,5 +211,35 @@ func TestApply_CanceledContext_ReturnsError(t *testing.T) {
 
 	if err == nil {
 		t.Error("Apply succeeded with a canceled context, want error")
+	}
+}
+
+func TestApply_AppliedFileChanged_ReturnsErrorNamingVersion(t *testing.T) {
+	t.Parallel()
+	original := fstest.MapFS{"0001_create_items.sql": {Data: []byte(createItems)}}
+
+	tests := []struct {
+		name    string
+		changed fstest.MapFS
+	}{
+		{"edited", fstest.MapFS{"0001_create_items.sql": {Data: []byte("CREATE TABLE items (id bigint);")}}},
+		{"renamed", fstest.MapFS{"0001_make_items.sql": {Data: []byte(createItems)}}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			db := openDB(t)
+			ctx := context.Background()
+			if err := migrate.Apply(ctx, db, "tasks", original); err != nil {
+				t.Fatalf("first Apply: %v", err)
+			}
+
+			err := migrate.Apply(ctx, db, "tasks", tt.changed)
+
+			if err == nil || !strings.Contains(err.Error(), "version 1") {
+				t.Errorf("Apply error = %v, want one naming version 1", err)
+			}
+		})
 	}
 }
