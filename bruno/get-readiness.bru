@@ -1,0 +1,22 @@
+meta {
+  name: Get readiness
+  type: http
+  seq: 14
+}
+
+get {
+  url: {{baseUrl}}/readyz
+  body: none
+  auth: none
+}
+
+tests {
+  test("returns 200 with no body and no X-Owner-ID", function () {
+    expect(res.status).to.equal(200);
+    expect(res.body).to.be.empty;
+  });
+
+  test("answers with a generated X-Request-ID", function () {
+    expect(res.getHeader("x-request-id")).to.match(/^[A-Z2-7]{26}$/);
+  });
+}

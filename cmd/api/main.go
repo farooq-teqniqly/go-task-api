@@ -138,17 +138,28 @@ func logLevel(getenv func(string) string) (slog.Level, error) {
 	return level, nil
 }
 
+// store is what the API needs from its database: the task repository, and a way to ask
+// whether the database still answers, for /readyz.
+type store interface {
+	domain.TaskRepository
+	taskhttp.Pinger
+}
+
 // newHandler is the composition root, like service registration in Program.cs. It passes the
-// repository and the clock to the task handler, and returns the handler's routes plus the
-// OpenAPI document. It does the wiring and nothing else, so a test
+// store and the clock to the task handler, and returns the handler's routes plus the
+// OpenAPI document and the /readyz check. It does the wiring and nothing else, so a test
 // can build the same object graph that production uses.
-func newHandler(now func() time.Time, repo domain.TaskRepository) (http.Handler, error) {
-	tasks, err := taskhttp.NewTaskHandler(repo, now)
+func newHandler(now func() time.Time, db store) (http.Handler, error) {
+	tasks, err := taskhttp.NewTaskHandler(db, now)
 	if err != nil {
 		return nil, fmt.Errorf("creating task handler: %w", err)
 	}
+	ready, err := taskhttp.NewReadinessHandler(db)
+	if err != nil {
+		return nil, fmt.Errorf("creating readiness handler: %w", err)
+	}
 
-	return openapi.Mount(tasks.Routes()), nil
+	return openapi.Mount(ready.Mount(tasks.Routes())), nil
 }
 
 // newServer returns the HTTP server for handler. A zero http.Server has no timeouts, unlike

@@ -50,6 +50,29 @@ paths:
             application/yaml:
               schema:
                 type: object
+  /readyz:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    get:
+      operationId: getReadiness
+      summary: Check that the API can reach its database
+      description: |
+        Needs no `X-Owner-ID` header. Kubernetes' readiness probe calls it, so a database
+        outage takes the pod out of the Service without restarting it.
+      responses:
+        "200":
+          description: The database answered a ping. The body is empty.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+        "503":
+          description: |
+            The database did not answer a ping in time, or the request was cancelled. The body
+            does not say why.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
   /tasks:
     parameters:
       - $ref: "#/components/parameters/OwnerID"

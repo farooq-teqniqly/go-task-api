@@ -96,6 +96,68 @@ func TestNewHandler_WiredGraph_ServesTheOpenAPIDocument(t *testing.T) {
 	}
 }
 
+func TestNewHandler_WiredGraph_ReportsTheDatabaseReady(t *testing.T) {
+	t.Parallel()
+	h := postgresHandler(t)
+	rec := httptest.NewRecorder()
+
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+
+	if rec.Code != http.StatusOK {
+		t.Errorf("GET /readyz = %d, want 200; body = %s", rec.Code, rec.Body)
+	}
+}
+
+func TestRun_Readyz_GoesThroughThePipeline(t *testing.T) {
+	t.Parallel()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	handler := postgresHandler(t)
+	done := make(chan error, 1)
+	go func() { done <- run(ctx, ln, handler, slog.Default(), false) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Errorf("run() error = %v, want nil", err)
+		}
+	})
+	client := &http.Client{Timeout: 10 * time.Second}
+
+	tests := []struct {
+		name       string
+		host       string
+		wantStatus int
+	}{
+		{"loopback host", ln.Addr().String(), http.StatusOK},
+		{"foreign host", "example.test", http.StatusMisdirectedRequest},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req, err := http.NewRequest(http.MethodGet, "http://"+ln.Addr().String()+"/readyz", nil)
+			if err != nil {
+				t.Fatalf("building request: %v", err)
+			}
+			req.Host = tt.host
+
+			resp, err := client.Do(req)
+			if err != nil {
+				t.Fatalf("GET /readyz: %v", err)
+			}
+			defer resp.Body.Close()
+
+			if resp.StatusCode != tt.wantStatus || resp.Header.Get("X-Request-ID") == "" ||
+				resp.Header.Get("Cache-Control") != "no-store" {
+				t.Errorf("GET /readyz = %d, X-Request-ID %q, Cache-Control %q; want %d with both set",
+					resp.StatusCode, resp.Header.Get("X-Request-ID"), resp.Header.Get("Cache-Control"), tt.wantStatus)
+			}
+		})
+	}
+}
+
 func TestRun_ContextCancelled_ServesThenShutsDownGracefully(t *testing.T) {
 	t.Parallel()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")

@@ -119,7 +119,9 @@ stderr as `key=value` text. Set `LOG_LEVEL=debug` (default `info`; an unrecogniz
 warning and uses `info`) to log every request with its id, status and duration:
 `LOG_LEVEL=debug` in front of the command above. Task routes are registered in
 [`task_handler.go`](../internal/task_management/infrastructure/http/task_handler.go), and
-[`openapi.Mount`](../internal/openapi/openapi.go) serves the OpenAPI document. Errors
+[`openapi.Mount`](../internal/openapi/openapi.go) serves the OpenAPI document.
+[`ReadinessHandler`](../internal/task_management/infrastructure/http/readiness_handler.go) serves
+`GET /readyz`, 200 when the database answers a ping and a 503 problem when it does not. Errors
 from the task handlers are RFC 9457 `application/problem+json` responses; an unknown path or
 unsupported method gets the router's plain-text 404 or 405. Every response is sent with
 `Cache-Control: no-store`. Timestamps are RFC 3339 in UTC with up to nine fractional-second
@@ -308,6 +310,10 @@ Work test first, so the contract check covers the new route from the start:
 5. Add a request to the [Bruno collection](#end-to-end-tests-with-bruno) and run it. When a
    route, DTO, or status changes later, update the matching request too: only CI runs the
    collection for you.
+
+A route that is not a task route and needs no owner header, like `/readyz`, is not registered in
+`Routes`: it wraps the handler the way `openapi.Mount` does (see `ReadinessHandler.Mount`) and is
+wired in `newHandler`. Cover it with a test through `run`, as `TestRun_Readyz_...` does.
 
 The check cannot see everything:
 
