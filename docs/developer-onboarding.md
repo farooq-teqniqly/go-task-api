@@ -22,6 +22,7 @@ commits.
 - [Conventions](#conventions)
 - [Troubleshooting](#troubleshooting)
   - [Race detector fails in Git Bash](#race-detector-fails-in-git-bash)
+  - [CRLF warnings on every commit](#crlf-warnings-on-every-commit)
 
 ## Prerequisites
 
@@ -58,6 +59,8 @@ it, none of the checks below run locally.
 ## Project layout
 
 ```text
+.claude/skills/                   repo-local Claude skills: local-review, pr-review-loop
+.editorconfig                    editor settings; LF line endings
 .github/workflows/               GitHub Actions CI
 bruno/                           Bruno collection: end-to-end tests against a running API
 cmd/api/                         composition root; the only place concrete types are wired
@@ -481,6 +484,10 @@ Wrap the body at 72 characters and explain why, not what.
   such as `[skip ci]` leaves the checks pending and blocks the merge. A first-time
   contributor's fork PR also waits until a maintainer approves its run.
 - Squash merge only: `gh pr merge <n> --squash --subject "<conventional title> (#<n>)"`.
+- Bot reviewers (Qodo, SonarCloud, GitGuardian) comment on every pull request. The
+  repo-local [`pr-review-loop`](../.claude/skills/pr-review-loop/SKILL.md) skill describes the
+  fix-reply-repeat loop; [`bot-findings.sh <n>`](../.claude/skills/pr-review-loop/bot-findings.sh)
+  prints the open findings and check status as plain text, and works without the skill.
 
 ## Conventions
 
@@ -534,3 +541,18 @@ Non-interactive shells, such as scripts and AI agents' shell tools, do not read
 Git hooks are not covered by this fix: git puts its own `mingw64\bin` first when it runs a
 hook, regardless of `~/.bashrc`. The hooks do not use `-race` today; adding it to a hook
 would need the PATH fix inside the hook itself.
+
+### CRLF warnings on every commit
+
+Symptom: `git add` or `git commit` prints `CRLF will be replaced by LF` and buries the hook
+output.
+
+Cause: the working copy has CRLF endings, while [`.gitattributes`](../.gitattributes) says LF.
+It happens when an editor or `core.autocrlf=true` writes CRLF on Windows.
+
+Fix: [`.editorconfig`](../.editorconfig) sets `end_of_line = lf`, which most editors honor.
+Set `git config core.autocrlf input` so Git never converts on checkout. Then fix files that
+are already CRLF in the working tree; `git add --renormalize .` does not do that, it only
+normalizes what is staged. With a clean working tree (commit or stash first), run
+`git rm --cached -r . && git reset --hard` to recheck every file out with LF, or make a fresh
+clone. `git ls-files --eol` lists any file whose working copy is still `w/crlf`.
