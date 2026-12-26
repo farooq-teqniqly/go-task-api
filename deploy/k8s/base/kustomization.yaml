@@ -1,5 +1,16 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
+  - postgres.yaml
   - deployment.yaml
   - service.yaml
+# postgres.env is gitignored; copy postgres.env.example to create it. The generator adds no
+# hash suffix, so the manifests can name the Secret directly.
+# That also means changing the password does not restart pods, and Postgres keeps the password
+# it was first initialized with; docs/running-in-kind.md describes how to rotate it.
+secretGenerator:
+  - name: postgres-credentials
+    envs:
+      - postgres.env
+    options:
+      disableNameSuffixHash: true

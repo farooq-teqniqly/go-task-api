@@ -62,14 +62,14 @@ it, none of the checks below run locally.
 bruno/                           Bruno collection: end-to-end tests against a running API
 cmd/api/                         composition root; the only place concrete types are wired
 compose.yaml                     dev Postgres, and the API image under the `api` profile
-deploy/                          kind cluster config and Kubernetes manifests (see running-in-kind.md)
+deploy/                          kind cluster config and Kubernetes manifests, API and Postgres (see running-in-kind.md)
 internal/<context>/
   domain/                        entities, value objects, repository interfaces
   infrastructure/http/           handlers and request/response DTOs
   infrastructure/in_memory/      in-memory stubs (only user_management has one)
   infrastructure/postgres/       Postgres repository and the context's SQL migrations
 internal/openapi/                hand-written OpenAPI description of the HTTP API, and serving it
-internal/archtest/               tests that enforce the architecture's import rules
+internal/archtest/               tests that enforce import rules and the Postgres image pin
 internal/testsupport/            starts the real Postgres container tests use; never imported by production code
 internal/shared_kernel/          technical building blocks shared by all contexts
   domainid/                      PREFIX-BODY Crockford base32 ids, e.g. TASK-7K2QXM9PZT
@@ -198,8 +198,8 @@ collection against it; the git hooks do not build it.
 
 ### In Kubernetes
 
-[Running the API in kind](running-in-kind.md) sets up a local cluster and deploys the released
-image or your own build.
+[Running the API in kind](running-in-kind.md) sets up a local cluster with Postgres and
+deploys the API against it (your own build until a release includes Postgres support).
 
 ## Running tests
 

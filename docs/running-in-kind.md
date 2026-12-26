@@ -14,8 +14,10 @@ cluster you trust, and do not publish the address to a network.
 
 - [Prerequisites](#prerequisites)
 - [Create the cluster](#create-the-cluster)
-- [Deploy the released image](#deploy-the-released-image)
+- [Create the database Secret](#create-the-database-secret)
+- [Deploy](#deploy)
 - [Run your own code](#run-your-own-code)
+- [Startup order](#startup-order) and [Data lifetime](#data-lifetime)
 - [Settings and logs](#settings-and-logs)
 - [Probes and the Host check](#probes-and-the-host-check)
 - [Clean up](#clean-up)
@@ -58,15 +60,34 @@ cloud-provider-kind needs `sudo` and exits with a message without it.
 cloud-provider-kind
 ```
 
-## Deploy the released image
+## Create the database Secret
 
-> The manifests below do not set `DATABASE_URL` and the cluster has no Postgres yet, so the API
-> exits at startup there. Treat this section as pending
-> [issue #54](https://github.com/farooq-teqniqly/go-task-api/issues/54); the verification it describes
-> predates Postgres becoming the only store.
+The base deploys Postgres beside the API, and both read their credentials from one Secret,
+`postgres-credentials`. Kustomize generates it from a gitignored env file, so nothing secret is
+committed. From the repo root:
+
+```sh
+cp deploy/k8s/base/postgres.env.example deploy/k8s/base/postgres.env
+```
+
+Edit `postgres.env` and set `POSTGRES_PASSWORD`; the keys are listed in
+[`postgres.env.example`](../deploy/k8s/base/postgres.env.example). Keep the password free of
+characters that need escaping in a URL (`@ : / ? # %`), because the API's `DATABASE_URL` is built
+from it. `kubectl apply -k` fails until the file exists. The Postgres image tag in
+[`postgres.yaml`](../deploy/k8s/base/postgres.yaml) must match `compose.yaml` and the test
+support package; a test fails if it does not.
+
+## Deploy
+
+> The image tag in [`deployment.yaml`](../deploy/k8s/base/deployment.yaml) is a release that
+> predates Postgres becoming the only store, and it exits at startup without `DATABASE_URL`.
+> Until a release includes that change, the working path is your own build: do
+> [Run your own code](#run-your-own-code) right after the `apply` below. Treat the released
+> image as unverified with this setup.
 
 ```sh
 kubectl apply -k deploy/k8s/base
+kubectl rollout status statefulset/postgres
 kubectl rollout status deployment/go-task-api
 kubectl get service go-task-api
 ```
@@ -119,9 +140,6 @@ The environment also sets `hostHeader: localhost`, which
 [`collection.bru`](../bruno/collection.bru) sends as the `Host` header so the API's Host check
 passes.
 
-Run one replica, the default. The manifests do not set `DATABASE_URL` yet, so the API exits at
-startup in the cluster until [issue #54](https://github.com/farooq-teqniqly/go-task-api/issues/54) adds Postgres.
-
 ## Run your own code
 
 Build the image, then copy it into the cluster, which cannot see your local images. Run from
@@ -142,6 +160,37 @@ Deployment unchanged, so no new pod starts.
 
 `kubectl set image` and `kubectl set env` change the live Deployment only. Running
 `kubectl apply -k deploy/k8s/base` again reverts them to what the manifests say.
+
+## Startup order
+
+Apply everything at once. The API retries its first database connection for a while and applies
+its migrations, so it can start before Postgres is ready. Its readiness probe (`/readyz`) keeps
+the pod out of the Service until the database answers, and a pod that gives up before then is
+restarted by the kubelet. Postgres has its own `pg_isready` probes.
+
+## Data lifetime
+
+Postgres is a single-replica StatefulSet whose 1Gi volume comes from kind's default storage
+class. Tasks survive deleting the API pod or the Postgres pod (`kubectl delete pod postgres-0`):
+the replacement mounts the same volume. They do not survive `kind delete cluster`, which removes
+the volumes with the cluster. Deleting the StatefulSet leaves its volume claim behind; delete
+`pvc/data-postgres-0` to start with an empty database.
+
+### Changing the password
+
+Postgres keeps the password it was first initialized with, so editing `postgres.env` alone leaves
+the API unable to log in. To rotate without losing tasks, change the role's password in the
+running database (`tasks` is the example user; use your `POSTGRES_USER`), then update the Secret and restart the API:
+
+```sh
+echo "ALTER ROLE tasks PASSWORD 'new-password';" | kubectl exec -i postgres-0 -- sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+# edit POSTGRES_PASSWORD in deploy/k8s/base/postgres.env, then:
+kubectl apply -k deploy/k8s/base
+kubectl rollout restart deployment/go-task-api
+kubectl rollout restart statefulset/postgres
+```
+
+Deleting `pvc/data-postgres-0` instead resets the database, and its data with it.
 
 ## Settings and logs
 
