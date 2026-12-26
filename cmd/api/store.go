@@ -14,7 +14,6 @@ import (
 
 	"github.com/farooq-teqniqly/go-task-api/internal/shared_kernel/migrate"
 	"github.com/farooq-teqniqly/go-task-api/internal/task_management/domain"
-	"github.com/farooq-teqniqly/go-task-api/internal/task_management/infrastructure/in_memory"
 	"github.com/farooq-teqniqly/go-task-api/internal/task_management/infrastructure/postgres"
 )
 
@@ -30,14 +29,14 @@ const (
 )
 
 // openTaskRepository returns the task repository to serve from and a function that releases it.
-// With DATABASE_URL unset it is the in-memory repository. With it set, it opens a Postgres
-// pool, retries the first connection for up to window, and applies the context's migrations; any
-// failure is an error, and there is no fallback to in-memory, so a misconfigured deployment
-// stops instead of silently losing data on restart.
+// Postgres is the only store: DATABASE_URL must be set, or it is an error. It opens a pool,
+// retries the first connection for up to window, and applies the context's migrations; any
+// failure is an error and there is no fallback, so a misconfigured deployment stops instead of
+// silently losing data on restart.
 func openTaskRepository(ctx context.Context, getenv func(string) string, window time.Duration) (domain.TaskRepository, func(), error) {
 	url := getenv("DATABASE_URL")
 	if url == "" {
-		return in_memory.NewTaskRepository(), releaseNothing, nil
+		return nil, nil, errors.New("reading DATABASE_URL: DATABASE_URL is required; set it to a postgres:// connection URL")
 	}
 
 	pool, err := connectPool(ctx, url, window)
@@ -50,11 +49,6 @@ func openTaskRepository(ctx context.Context, getenv func(string) string, window 
 	}
 
 	return postgres.NewTaskRepository(pool), pool.Close, nil
-}
-
-// releaseNothing is the release function of a repository that holds no resources.
-func releaseNothing() {
-	// The in-memory repository owns nothing that needs closing.
 }
 
 func connectPool(ctx context.Context, url string, window time.Duration) (*pgxpool.Pool, error) {

@@ -46,7 +46,7 @@ func main() {
 
 // serve does the process-level setup that depends on the environment, then hands over to
 // run: it arranges for Ctrl+C or SIGTERM to cancel a context, picks the repository with
-// openTaskRepository (Postgres when DATABASE_URL is set, otherwise in-memory) before it listens,
+// openTaskRepository (Postgres; DATABASE_URL is required) before it listens,
 // and opens the listener on the address from listenAddr. It returns when run does.
 // It touches the real environment, so only its rejection of a bad setting is unit-tested; run
 // and openTaskRepository are the tested seams.

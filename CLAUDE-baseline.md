@@ -20,9 +20,8 @@ farooq-teqniqly/trainfree. Project-specific rules belong in the repo's `CLAUDE.m
 - **`go vet` must pass.** The pre-commit hook vets the package of every staged `.go` file;
   the pre-push hook builds and tests the whole module.
 - Tests use the standard `testing` package. Integration tests exercise the real store,
-  never a fake with different semantics than the thing it stands in for. (The in-memory
-  repositories are real implementations of the repository interface, not fakes of a
-  database.)
+  never a fake with different semantics than the thing it stands in for. (Stubs such as
+  an in-memory repository are acceptable only where no real store exists yet.)
 - Line endings: LF everywhere, governed by `.gitattributes`.
 
 ## Git hooks
@@ -34,7 +33,8 @@ Version-controlled in `.githooks/`, activated via `core.hooksPath`.
   file skips it.
 - `pre-push`: `go build ./...` then `go test ./...` at the tip of each pushed ref, in a clean
   temporary worktree. A push whose commits touch no `.go`, `go.mod`, `go.sum`, `go.work`, or
-  `testdata/` file skips the run and says why. A repo may add
+  `testdata/` file skips the run and says why. A repo whose tests start a database needs a
+  container runtime for it. A repo may add
   other files its tests read; its `CLAUDE.md` lists them.
 - Do not skip hooks (`--no-verify`) unless explicitly asked.
 
@@ -70,7 +70,7 @@ Version-controlled in `.githooks/`, activated via `core.hooksPath`.
 - No globals or `init()` for wiring; construct dependencies in `cmd/api/main.go` and pass
   them explicitly.
 - Concurrency: every goroutine has a clear owner and exit path. Shared mutable state
-  (e.g. an in-memory repository's map) is guarded by a `sync.RWMutex` held by the owning
+  (e.g. a repository's cache or map) is guarded by a `sync.RWMutex` held by the owning
   type. Run `go test -race` before calling concurrent code done.
 - Keep functions short and cyclomatic complexity low; extract helpers. Keep parameter
   lists to 5 or fewer; beyond that, introduce a parameter struct that reflects a genuine
