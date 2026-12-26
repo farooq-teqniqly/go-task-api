@@ -25,6 +25,24 @@ spec:
           env:
             - name: LOG_LEVEL
               value: debug
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-credentials
+                  key: POSTGRES_USER
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-credentials
+                  key: POSTGRES_PASSWORD
+            - name: POSTGRES_DB
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-credentials
+                  key: POSTGRES_DB
+            # Kubernetes expands $(NAME) from variables defined earlier in this list.
+            - name: DATABASE_URL
+              value: postgres://$(POSTGRES_USER):$(POSTGRES_PASSWORD)@postgres:5432/$(POSTGRES_DB)?sslmode=disable
           # The image sets BIND_HOST and REQUIRE_LOOPBACK_HOST. The Host check stays on, so
           # probes must send a loopback Host or they get 421.
           # Readiness asks the database through /readyz, so an outage removes the pod from the

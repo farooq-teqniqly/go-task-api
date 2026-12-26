@@ -28,7 +28,8 @@ Contexts today: `task_management`, `user_management`. A context must not import 
 context's `domain` package directly; share identifiers as values or introduce an explicit
 anti-corruption seam.
 
-`deploy/` holds deployment config: the kind cluster config and the Kubernetes manifests, used by
+`deploy/` holds deployment config: the kind cluster config and the Kubernetes manifests (the API and its
+Postgres StatefulSet; credentials come from a gitignored `deploy/k8s/base/postgres.env`), used by
 [Running the API in kind](docs/running-in-kind.md). It is not a context and has no Go code.
 
 `compose.yaml` starts the dev Postgres, and the API image under the `api` profile, which CI's `e2e` job
@@ -41,7 +42,9 @@ Credentials come from `.env` (copied from `.env.example`).
 `internal/archtest/` is not a context either: its tests enforce the import rules above and in
 [`docs/architecture.md`](docs/architecture.md). Break one and `go test ./...` fails. The tests check production files only, so an import
 in a `_test.go` file is not caught. They ban every import between the two contexts, not
-only of `domain`; an anti-corruption seam needs a deliberate change to the tests.
+only of `domain`; an anti-corruption seam needs a deliberate change to the tests. One test there also fails if the
+Postgres image tag differs between `compose.yaml`, `deploy/k8s/base/postgres.yaml`, and `testsupport.PostgresImage`;
+bump all three together.
 
 `internal/testsupport/` is not a context: it starts the real Postgres container tests use (see
 [Container runtime for tests](docs/developer-onboarding.md#container-runtime-for-tests)). Production code must
