@@ -93,7 +93,8 @@ func closeSQL(db *sql.DB) {
 // attempt gets a context that ends with the window, so a hung connection cannot outlast it. The
 // error is the last one attempt returned.
 func retryWithBackoff(ctx context.Context, window, initial time.Duration, attempt func(context.Context) error) error {
-	ctx, cancel := context.WithTimeout(ctx, window)
+	parent := ctx
+	ctx, cancel := context.WithTimeout(parent, window)
 	defer cancel()
 
 	delay := initial
@@ -106,6 +107,9 @@ func retryWithBackoff(ctx context.Context, window, initial time.Duration, attemp
 
 		select {
 		case <-ctx.Done():
+			if parentErr := parent.Err(); parentErr != nil {
+				return fmt.Errorf("stopped after %d attempts: %w", n, parentErr)
+			}
 			return fmt.Errorf("gave up after %d attempts over %s: %w", n, window, err)
 		case <-time.After(delay):
 		}

@@ -198,3 +198,16 @@ func TestRetryWithBackoff_AlwaysFails_ReturnsLastErrorAfterWindow(t *testing.T) 
 		t.Errorf("retryWithBackoff() error = %v, want it to wrap %v", err, last)
 	}
 }
+
+func TestRetryWithBackoff_ParentCancelled_ReportsCancellationNotTimeout(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	err := retryWithBackoff(ctx, time.Minute, time.Millisecond,
+		func(context.Context) error { return errors.New("connection refused") })
+
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("retryWithBackoff() error = %v, want it to wrap %v", err, context.Canceled)
+	}
+}

@@ -62,10 +62,7 @@ func postTask(t *testing.T, baseURL, title string) (*http.Response, []byte) {
 
 func TestNewHandler_WiredGraph_CreatesThenReadsTask(t *testing.T) {
 	t.Parallel()
-	h, err := newHandler(testNow, in_memory.NewTaskRepository())
-	if err != nil {
-		t.Fatalf("newHandler() error = %v", err)
-	}
+	h := memoryHandler(t)
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 
@@ -94,10 +91,7 @@ func TestNewHandler_WiredGraph_CreatesThenReadsTask(t *testing.T) {
 
 func TestNewHandler_WiredGraph_ServesTheOpenAPIDocument(t *testing.T) {
 	t.Parallel()
-	h, err := newHandler(testNow, in_memory.NewTaskRepository())
-	if err != nil {
-		t.Fatalf("newHandler() error = %v", err)
-	}
+	h := memoryHandler(t)
 	rec := httptest.NewRecorder()
 
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/openapi.yaml", nil))
