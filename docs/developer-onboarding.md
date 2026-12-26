@@ -311,6 +311,10 @@ Work test first, so the contract check covers the new route from the start:
    route, DTO, or status changes later, update the matching request too: only CI runs the
    collection for you.
 
+A route that is not a task route and needs no owner header, like `/readyz`, is not registered in
+`Routes`: it wraps the handler the way `openapi.Mount` does (see `ReadinessHandler.Mount`) and is
+wired in `newHandler`. Cover it with a test through `run`, as `TestRun_Readyz_...` does.
+
 The check cannot see everything:
 
 - **A new route with no tests and no spec entry goes unnoticed.** `ServeMux` cannot list its

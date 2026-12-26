@@ -37,7 +37,7 @@ sequenceDiagram
     main->>serve: serve()
     serve->>serve: signal.NotifyContext (Ctrl+C or SIGTERM cancels ctx)
     serve->>serve: requireLoopbackHost, openTaskRepository (DATABASE_URL is required)
-    serve->>newHandler: newHandler(time.Now, repo)
+    serve->>newHandler: newHandler(time.Now, store)
     Note over newHandler: NewTaskHandler(repo, now)<br/>Routes(): the ServeMux<br/>ReadinessHandler.Mount and openapi.Mount wrap the routes
     newHandler-->>serve: http.Handler
     serve->>serve: listenAddr (BIND_HOST, PORT), net.Listen

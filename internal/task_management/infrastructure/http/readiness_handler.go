@@ -10,9 +10,8 @@ import (
 
 const (
 	readinessPath = "/readyz"
-	// readinessTimeout bounds the ping so a hung database answers 503 instead of leaving the
-	// probe to time out; it is longer than Kubernetes' default probe timeout of one second
-	// only so a slow but live database is not reported down on a hiccup.
+	// readinessTimeout bounds the ping so a hung database answers 503. The readiness probe's
+	// timeoutSeconds in deploy/k8s must stay above it, or the kubelet gives up first.
 	readinessTimeout = 2 * time.Second
 )
 

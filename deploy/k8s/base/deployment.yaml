@@ -36,6 +36,9 @@ spec:
               httpHeaders:
                 - name: Host
                   value: localhost
+            # Longer than the handler's 2-second ping bound, so a hung database gets a 503
+            # instead of a probe timeout (the default is 1 second).
+            timeoutSeconds: 3
           livenessProbe:
             httpGet:
               path: /openapi.yaml
