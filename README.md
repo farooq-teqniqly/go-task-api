@@ -7,6 +7,18 @@ A task-management REST API written in Go, structured around domain-driven design
 New to the repo? Start with the [developer onboarding guide](docs/developer-onboarding.md):
 prerequisites, setup, project layout, git hooks, and commit conventions.
 
+## Running locally
+
+One command starts a Postgres for development; copy `.env.example` to `.env` first.
+
+```sh
+cp .env.example .env
+podman compose up -d
+```
+
+`docker compose` also works. Add `--profile api` to run the API image against it as well. Details:
+[Using Postgres](docs/developer-onboarding.md#using-postgres).
+
 ## Continuous integration
 
 GitHub Actions builds, tests, and analyzes changes with SonarQube Cloud. Docs-only pull requests

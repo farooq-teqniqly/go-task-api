@@ -31,6 +31,10 @@ anti-corruption seam.
 `deploy/` holds deployment config: the kind cluster config and the Kubernetes manifests, used by
 [Running the API in kind](docs/running-in-kind.md). It is not a context and has no Go code.
 
+`compose.yaml` starts the dev Postgres, and the API image under the `api` profile, which CI's `e2e` job
+runs the Bruno collection against; see [Using Postgres](docs/developer-onboarding.md#using-postgres).
+Credentials come from `.env` (copied from `.env.example`).
+
 `bruno/` holds the Bruno collection that tests a running API end to end; see
 [End-to-end tests with Bruno](docs/developer-onboarding.md#end-to-end-tests-with-bruno).
 

@@ -61,6 +61,7 @@ it, none of the checks below run locally.
 .github/workflows/               GitHub Actions CI
 bruno/                           Bruno collection: end-to-end tests against a running API
 cmd/api/                         composition root; the only place concrete types are wired
+compose.yaml                     dev Postgres, and the API image under the `api` profile
 deploy/                          kind cluster config and Kubernetes manifests (see running-in-kind.md)
 internal/<context>/
   domain/                        entities, value objects, repository interfaces
@@ -120,8 +121,8 @@ warning and uses `info`) to log every request with its id, status and duration:
 from the task handlers are RFC 9457 `application/problem+json` responses; an unknown path or
 unsupported method gets the router's plain-text 404 or 405. Every response is sent with
 `Cache-Control: no-store`. Timestamps are RFC 3339 in UTC with up to nine fractional-second
-digits (trailing zeros are dropped), so compare them as times, not as strings. Storage is in
-memory, so tasks are lost on restart. For how a request flows through the code, see the
+digits (trailing zeros are dropped), so compare them as times, not as strings. Without
+`DATABASE_URL` storage is in memory, so tasks are lost on restart; see [Using Postgres](#using-postgres). For how a request flows through the code, see the
 [request pipeline](request-pipeline.md).
 
 [`openapi.yaml`](../internal/openapi/openapi.yaml) describes the routes, their bodies, and
@@ -149,6 +150,25 @@ falls back to in-memory. With `DATABASE_URL` unset the in-memory repository serv
 DATABASE_URL='postgres://user:password@localhost:5432/tasks?sslmode=disable' go run ./cmd/api
 ```
 
+[`compose.yaml`](../compose.yaml) starts a pinned Postgres for this. Copy
+[`.env.example`](../.env.example) to `.env` (gitignored) once, then:
+
+```sh
+podman compose up -d
+DATABASE_URL='postgres://tasks:change-me@127.0.0.1:5432/tasks?sslmode=disable' go run ./cmd/api
+```
+
+The URL must match your `.env` (user, password, database, and `POSTGRES_PORT`). `docker compose` works the same way. Credentials come only from the environment or `.env`; there
+are no defaults, so the database will not start without a password. The database port is published on loopback only (set
+`POSTGRES_PORT` if 5432 is taken), and data lives in the `pgdata` named volume, so it survives
+`podman compose down`; add `-v` to wipe it. The credentials are applied only when the volume is first created, so after
+changing them in `.env`, run `down -v` first. The `api` profile also builds the
+[container image](#in-a-container) and runs it against that database once it is healthy:
+
+```sh
+podman compose --profile api up -d --build
+```
+
 ### In a container
 
 The [`Dockerfile`](../Dockerfile) builds a static binary into a distroless, non-root image:
@@ -165,9 +185,9 @@ no authentication, and a client on the network can send any `Host`, so keep the 
 prefix on `-p`. Without it, the port is published on all of the Podman host's interfaces. To
 use another port, change only the host side of `-p` (`127.0.0.1:9000:8080`); `-e PORT=...`
 moves the listener away from the published container port. Pass other settings with `-e`,
-for example `-e LOG_LEVEL=debug`. CI's [`e2e` job](#continuous-integration) builds the image,
-checks that a foreign `Host` gets 421, and runs the Bruno collection against it; the git hooks
-do not build it.
+for example `-e LOG_LEVEL=debug`. CI's [`e2e` job](#continuous-integration) builds the image through
+the [compose profile](#using-postgres), checks that a foreign `Host` gets 421, and runs the Bruno
+collection against it; the git hooks do not build it.
 
 ### In Kubernetes
 
@@ -337,7 +357,7 @@ instead.
 | `changes` | On pull requests, detects whether anything that can affect the build changed |
 | `build` | `gofmt -l`, `go vet`, `go build`, `go test` with the race detector and coverage; the runner's Docker runs the Postgres test container |
 | `analyze` | After `build` passes, sends the sources and coverage to SonarQube Cloud on a separate runner and waits for the quality gate |
-| `e2e` | Builds the [container image](#in-a-container) with Podman, starts it, checks that a foreign `Host` gets 421, then runs the [Bruno collection](#end-to-end-tests-with-bruno) against it |
+| `e2e` | With Podman, starts Postgres and the [container image](#in-a-container) from the [compose profile](#using-postgres), checks that a foreign `Host` gets 421, runs the [Bruno collection](#end-to-end-tests-with-bruno) against it, then restarts the API and checks that a task is still there |
 | `workflow-lint` | `actionlint` on the workflows and `shellcheck` on `.githooks/` |
 
 Notes:
@@ -345,7 +365,7 @@ Notes:
 - `build`, `e2e`, and `workflow-lint` are skipped for pull requests that touch none of the paths listed
   in the `changes` job, such as docs-only ones. Pushes to `main` and manual runs skip nothing,
   so a docs-only merge cannot hide an earlier failure. That list repeats `code_pattern` in
-  [`pre-push`](../.githooks/pre-push) and adds `bruno/` and the CI files, so change both
+  [`pre-push`](../.githooks/pre-push) and adds `bruno/`, `compose.yaml`, `.env.example`, and the CI files, so change both
   together.
 - `analyze` runs for pull requests from this repository and for runs on `main`. Pull requests
   from forks cannot read `SONAR_TOKEN`, and the SonarQube Cloud Free plan analyzes

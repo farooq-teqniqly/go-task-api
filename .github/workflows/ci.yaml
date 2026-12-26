@@ -47,6 +47,8 @@ jobs:
               - "internal/openapi/openapi.yaml"
               - "Dockerfile"
               - ".dockerignore"
+              - "compose.yaml"
+              - ".env.example"
               - ".github/workflows/**"
               - ".githooks/**"
               - "sonar-project.properties"
@@ -191,17 +193,33 @@ jobs:
       - name: Install Bruno CLI
         run: npm install --global --ignore-scripts "@usebruno/cli@${BRUNO_CLI_VERSION}"
 
-      # Podman, as for local use; the runner image ships it.
-      - name: Build the container image
-        run: podman build --tag go-task-api .
+      # Podman, as for local use; the runner image ships it. Its compose provider talks to the
+      # API socket, which nothing starts on a runner, so serve one here (no idle timeout) under
+      # RUNNER_TEMP, where /run/user may not exist, and wait for it before the first compose call.
+      - name: Start the Podman API socket
+        run: |
+          socket="${RUNNER_TEMP}/podman.sock"
+          setsid podman system service --time=0 "unix://${socket}" > "${RUNNER_TEMP}/podman-service.log" 2>&1 &
+          for _ in $(seq 1 30); do
+            [ -S "$socket" ] && break
+            sleep 1
+          done
+          [ -S "$socket" ] || { echo "The Podman socket never appeared." >&2; cat "${RUNNER_TEMP}/podman-service.log" >&2; exit 1; }
+          echo "DOCKER_HOST=unix://${socket}" >> "$GITHUB_ENV"
+
+      # The compose profile builds the image and starts the API only once Postgres is healthy,
+      # so this tests the real wiring.
+      - name: Start the API and Postgres
+        run: |
+          cp .env.example .env
+          podman compose --profile api up --detach --build
 
       # Published on loopback only, because the API has no authentication. Retries cover all
       # errors: before the server listens, the published port can reset a connection rather
       # than refuse it.
-      - name: Run the Bruno collection against the container
+      - name: Run the Bruno collection against the containers
         run: |
-          podman run --detach --name api --publish 127.0.0.1:8080:8080 go-task-api
-          trap 'podman logs api' EXIT
+          trap 'podman compose --profile api logs' EXIT
 
           curl --silent --show-error --fail --output /dev/null \
             --retry 30 --retry-delay 1 --retry-all-errors \
@@ -218,6 +236,26 @@ jobs:
 
           cd bruno
           bru run --env local
+
+      # Bruno deletes its own task, so this one proves storage outlives the API process.
+      - name: Check a task survives an API restart
+        run: |
+          trap 'podman compose --profile api logs' EXIT
+
+          owner="X-Owner-ID: USER-7K2QXM9PZT"
+          curl --silent --show-error --fail --output /dev/null --dump-header headers.txt \
+            --request POST --header "$owner" --header 'Content-Type: application/json' \
+            --data '{"title":"survives a restart"}' http://127.0.0.1:8080/tasks
+          location=$(tr -d '\r' < headers.txt | sed -n 's/^[Ll]ocation: //p')
+          if [ -z "$location" ]; then
+            echo "The create response had no Location header." >&2
+            exit 1
+          fi
+          podman compose --profile api restart api
+
+          curl --silent --show-error --fail --output /dev/null \
+            --retry 30 --retry-delay 1 --retry-all-errors \
+            --header "$owner" "http://127.0.0.1:8080${location}"
 
   workflow-lint:
     needs: changes
