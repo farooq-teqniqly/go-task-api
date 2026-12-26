@@ -121,13 +121,57 @@ func TestReadinessHandler_OtherPaths_PassToNext(t *testing.T) {
 	}
 }
 
+func TestReadinessHandler_PingSucceedsAfterContextDone_Returns503(t *testing.T) {
+	t.Parallel()
+	h := newReadiness(t, pingerFunc(func(context.Context) error { return nil }))
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	req := httptest.NewRequest(http.MethodGet, "/readyz", nil).WithContext(ctx)
+	rec := httptest.NewRecorder()
+
+	h.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("GET /readyz = %d, want 503", rec.Code)
+	}
+}
+
+func TestReadinessHandler_Head_AnswersLikeGet(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		ping error
+		want int
+	}{
+		{"database answers", nil, http.StatusOK},
+		{"database down", errors.New("connection refused"), http.StatusServiceUnavailable},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			ready, err := taskhttp.NewReadinessHandler(pingerFunc(func(context.Context) error { return tt.ping }))
+			if err != nil {
+				t.Fatalf("NewReadinessHandler() error = %v", err)
+			}
+
+			rec := do(t, ready.Mount(passedThrough), http.MethodHead, "/readyz", "", "")
+
+			if rec.Code != tt.want {
+				t.Errorf("HEAD /readyz = %d, want %d", rec.Code, tt.want)
+			}
+		})
+	}
+}
+
 func TestReadinessHandler_UnsupportedMethod_Returns405(t *testing.T) {
 	t.Parallel()
 	h := newReadiness(t, pingerFunc(func(context.Context) error { return nil }))
 
 	rec := do(t, h, http.MethodPost, "/readyz", "", "")
 
-	if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != http.MethodGet {
-		t.Errorf("POST /readyz = %d with Allow %q, want 405 with Allow GET", rec.Code, rec.Header().Get("Allow"))
+	if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != "GET, HEAD" {
+		t.Errorf("POST /readyz = %d with Allow %q, want 405 with Allow GET, HEAD", rec.Code, rec.Header().Get("Allow"))
 	}
 }

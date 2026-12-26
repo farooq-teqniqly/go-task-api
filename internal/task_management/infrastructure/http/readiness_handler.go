@@ -40,16 +40,16 @@ func NewReadinessHandler(db Pinger) (*ReadinessHandler, error) {
 
 // Mount returns a handler that serves /readyz and passes every other request to next. It
 // wraps next instead of registering a route in an outer ServeMux for the same reason
-// openapi.Mount does: an outer mux would redirect non-canonical paths itself. Any method but
-// GET gets 405.
+// openapi.Mount does: an outer mux would redirect non-canonical paths itself. GET and HEAD are
+// answered, as for every GET route; any other method gets 405.
 func (h *ReadinessHandler) Mount(next nethttp.Handler) nethttp.Handler {
 	return nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
 		if r.URL.Path != readinessPath {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if r.Method != nethttp.MethodGet {
-			w.Header().Set("Allow", nethttp.MethodGet)
+		if r.Method != nethttp.MethodGet && r.Method != nethttp.MethodHead {
+			w.Header().Set("Allow", "GET, HEAD")
 			nethttp.Error(w, nethttp.StatusText(nethttp.StatusMethodNotAllowed), nethttp.StatusMethodNotAllowed)
 			return
 		}
@@ -57,14 +57,19 @@ func (h *ReadinessHandler) Mount(next nethttp.Handler) nethttp.Handler {
 	})
 }
 
-// ready serves GET /readyz. It returns 200 with no body when the database answers a ping
+// ready serves GET and HEAD /readyz. It returns 200 with no body when the database answers a ping
 // and 503 as a problem response when it does not, including when the request context is
 // done or the ping outlasts readinessTimeout. The cause is logged, never sent.
 func (h *ReadinessHandler) ready(w nethttp.ResponseWriter, r *nethttp.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), readinessTimeout)
 	defer cancel()
 
-	if err := h.db.Ping(ctx); err != nil {
+	// A ping that returns nil after the context ended is not proof the database answers in time.
+	err := h.db.Ping(ctx)
+	if err == nil {
+		err = ctx.Err()
+	}
+	if err != nil {
 		slog.WarnContext(r.Context(), "database is not ready", "error", err)
 		writeProblem(w, r, nethttp.StatusServiceUnavailable, "the database is not reachable")
 		return

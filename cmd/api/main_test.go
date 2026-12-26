@@ -115,8 +115,16 @@ func TestRun_Readyz_GoesThroughThePipeline(t *testing.T) {
 		t.Fatalf("listen: %v", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	go func() { _ = run(ctx, ln, postgresHandler(t), slog.Default(), false) }() // ends with ctx
+	handler := postgresHandler(t)
+	done := make(chan error, 1)
+	go func() { done <- run(ctx, ln, handler, slog.Default(), false) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Errorf("run() error = %v, want nil", err)
+		}
+	})
+	client := &http.Client{Timeout: 10 * time.Second}
 
 	tests := []struct {
 		name       string
@@ -135,7 +143,7 @@ func TestRun_Readyz_GoesThroughThePipeline(t *testing.T) {
 			}
 			req.Host = tt.host
 
-			resp, err := http.DefaultClient.Do(req)
+			resp, err := client.Do(req)
 			if err != nil {
 				t.Fatalf("GET /readyz: %v", err)
 			}
