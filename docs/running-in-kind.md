@@ -153,7 +153,6 @@ The environment also sets `hostHeader: localhost`, which
 [`collection.bru`](../bruno/collection.bru) sends as the `Host` header so the API's Host check
 passes.
 
-
 ## Run your own code
 
 Build the image, then copy it into the cluster, which cannot see your local images. Run from

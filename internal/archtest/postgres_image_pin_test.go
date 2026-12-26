@@ -11,6 +11,7 @@ import (
 
 var postgresImageLine = regexp.MustCompile(`(?m)^\s*image:\s*(\S*postgres:\S+)\s*$`)
 
+// This test file may import testsupport: the ban applies to production code only.
 func TestPostgresImage_AcrossComposeKindAndTestSupport_IsOneTag(t *testing.T) {
 	t.Parallel()
 	root := filepath.Join("..", "..")
