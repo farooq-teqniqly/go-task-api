@@ -234,8 +234,8 @@ jobs:
             exit 1
           fi
 
-          cd bruno
-          bru run --env local
+          # A subshell, so the exit trap above still runs from the repository root.
+          (cd bruno && bru run --env local)
 
       # Bruno deletes its own task, so this one proves storage outlives the API process.
       - name: Check a task survives an API restart

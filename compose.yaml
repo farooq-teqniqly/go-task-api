@@ -10,12 +10,12 @@ name: go-task-api
 services:
   db:
     image: docker.io/library/postgres:17.6-alpine
-    # Passed through by name from the environment or .env. The image refuses to start without a
-    # password, so a missing value still fails fast.
+    # User and database name are required here. The password is passed through by name from the
+    # environment or .env, and the image refuses to start without one.
     environment:
-      - POSTGRES_USER
-      - POSTGRES_PASSWORD
-      - POSTGRES_DB
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER, see .env.example}
+      POSTGRES_PASSWORD:
+      POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB, see .env.example}
     # Loopback only: the database password is a development placeholder.
     ports:
       - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
