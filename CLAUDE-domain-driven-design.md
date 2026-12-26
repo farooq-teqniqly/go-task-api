@@ -48,6 +48,7 @@ State that carries associated data must be a distinct type, not a constant of an
 `iota`-style enum.
 
 **Wrong:**
+
 ```go
 type Status int
 const (Pending Status = iota; InProgress; Done)
@@ -132,6 +133,7 @@ handles each case with a type switch.
 errors the caller must remember to check.
 
 **Right:**
+
 ```go
 type AssignOutcome interface{ isAssignOutcome() }
 type Assigned        struct{ Task InProgressTask }

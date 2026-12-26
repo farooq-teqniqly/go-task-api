@@ -27,6 +27,7 @@ start a real Postgres. See
 
 ## Continuous integration
 
-GitHub Actions builds, tests, and analyzes changes with SonarQube Cloud. Docs-only pull requests
-are skipped and fork pull requests are not analyzed; see
+GitHub Actions builds, tests, and analyzes changes with SonarQube Cloud. The build, e2e, and analysis jobs
+are skipped for docs-only pull requests, the docs and manifest checks always run, and fork pull requests
+are not analyzed; see
 [Continuous integration](docs/developer-onboarding.md#continuous-integration).

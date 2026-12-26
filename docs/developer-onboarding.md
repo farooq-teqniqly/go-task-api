@@ -57,7 +57,7 @@ it, none of the checks below run locally.
 
 ## Project layout
 
-```
+```text
 .github/workflows/               GitHub Actions CI
 bruno/                           Bruno collection: end-to-end tests against a running API
 cmd/api/                         composition root; the only place concrete types are wired
@@ -338,7 +338,7 @@ Hooks live in `.githooks/` and are version controlled.
 
 | Hook | Runs | Does |
 |------|------|------|
-| `commit-msg` | on every commit | Rejects subjects that are not Conventional Commits |
+| `commit-msg` | on every commit | Rejects subjects that are not Conventional Commits, and messages that carry a default tool attribution (`Co-Authored-By`, `Claude-Session`, `Generated with ...`) |
 | `pre-commit` | on every commit | Warns (never blocks) if the project's shape changes with no doc staged; if `.go` files are staged, `gofmt -w` on them (re-staged), then `go vet` on their packages |
 | `pre-push` | on push | `go build ./...` then `go test ./...` at the tip of each pushed ref, run in a clean temporary worktree (intermediate commits are not tested individually); skipped when the push has no `.go`, `go.mod`, `go.sum`, `go.work`, `testdata/`, `internal/openapi/openapi.yaml`, `Dockerfile`, or `.dockerignore` changes |
 
@@ -370,11 +370,14 @@ instead.
 | `analyze` | After `build` passes, sends the sources and coverage to SonarQube Cloud on a separate runner and waits for the quality gate |
 | `e2e` | With Podman, starts Postgres and the [container image](#in-a-container) from the [compose profile](#using-postgres), checks that a foreign `Host` gets 421, runs the [Bruno collection](#end-to-end-tests-with-bruno) against it, then restarts the API and checks that a task is still there |
 | `workflow-lint` | `actionlint` on the workflows and `shellcheck` on `.githooks/` |
+| `docs-lint` | `markdownlint-cli2` (rules in `.markdownlint-cli2.yaml`, including link fragments), and a check that no doc still says a phrase listed in `.github/stale-doc-strings.txt` |
+| `PR description` (its own workflow, so editing the description re-runs it) | Rejects a pull request description that carries a default tool attribution |
+| `manifests` | Renders `deploy/k8s/base` with `kubectl kustomize` (from `postgres.env.example`), validates it with `kubeconform` against the Kubernetes version of the kind nodes in `deploy/kind/cluster.yaml`, and checks that `DATABASE_URL` only expands variables defined before it |
 
 Notes:
 
 - `build`, `e2e`, and `workflow-lint` are skipped for pull requests that touch none of the paths listed
-  in the `changes` job, such as docs-only ones. Pushes to `main` and manual runs skip nothing,
+  in the `changes` job, such as docs-only ones; `docs-lint` and `manifests` always run. Pushes to `main` and manual runs skip nothing,
   so a docs-only merge cannot hide an earlier failure. That list repeats `code_pattern` in
   [`pre-push`](../.githooks/pre-push) and adds `bruno/`, `compose.yaml`, `.env.example`, and the CI files, so change both
   together.
@@ -457,7 +460,7 @@ matches `[a-z0-9._-]+`.
 
 Types: `feat fix docs style refactor perf test build ci chore revert`.
 
-```
+```text
 feat(task_management): add task creation
 fix!: reject empty task titles
 docs: explain hook setup

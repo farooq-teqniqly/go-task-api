@@ -1,0 +1,8 @@
+# One extended regex per line; CI fails when README.md, CLAUDE*.md, or docs/ (outside docs/adr
+# and docs/research, which record history) matches one. Add a line when a change makes a phrase
+# false for good, so the docs cannot drift back to it.
+in-memory task repository
+unverified with this setup
+predates Postgres
+until a release includes
+go-task-api:0\.1\.0

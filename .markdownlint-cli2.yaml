@@ -1,0 +1,18 @@
+# Markdown lint for README, CLAUDE*.md, and docs/. Rules that fight this repo's prose style
+# (hard-wrapped lines, tables, inline HTML) are off; the rest, including link-fragment
+# checking (MD051), run in CI.
+config:
+  default: true
+  MD013: false
+  MD033: false
+  MD041: false
+  MD060: false
+  MD024:
+    siblings_only: true
+globs:
+  - "README.md"
+  - "CLAUDE*.md"
+  - "docs/**/*.md"
+  - "bruno/**/*.md"
+ignores:
+  - "docs/pr-reviews/**"

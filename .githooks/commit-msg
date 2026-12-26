@@ -11,6 +11,19 @@ if [ -z "$msg_file" ] || [ ! -r "$msg_file" ]; then
 	exit 2
 fi
 
+# Default tool attribution is replaced by the repo's own line (see CLAUDE-baseline.md). It is
+# checked before the exemption below, so merge and revert messages are covered too, and only
+# on the message itself: comment lines and the diff `git commit -v` appends are dropped, and
+# only lines that credit a tool match, so a human co-author or prose that mentions the phrases
+# passes.
+if sed '/^# -\{8,\} >8 -\{8,\}$/,$d' "$msg_file" | grep -v '^#' |
+	grep -Eiq '^[^[:alnum:]]*generated with \[?claude|^claude-session:|^co-authored-by:.*(claude|anthropic)|https://claude\.ai/code/session'; then
+	echo "Aborting commit: the message carries a default tool attribution." >&2
+	echo "  Remove Co-Authored-By, Claude-Session, and 'Generated with' lines; end with the" >&2
+	echo "  attribution line in CLAUDE-baseline.md instead." >&2
+	exit 1
+fi
+
 # First non-comment, non-blank line = the subject.
 subject=$(grep -v '^#' "$msg_file" | sed '/^[[:space:]]*$/d' | head -n1)
 

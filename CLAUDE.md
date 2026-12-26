@@ -13,65 +13,33 @@ deliberately differs from what a C# developer would expect.
 
 ## Layout
 
-Bounded contexts live under `internal/<context>/`, each split into layers:
+Bounded contexts live under `internal/<context>/` (`task_management`, `user_management`), each
+split into `domain/`, `infrastructure/http/`, `infrastructure/postgres/` (task_management) and
+`infrastructure/in_memory/` (only `user_management`). `cmd/api/main.go` is the composition root
+and the only place that wires concrete types. The package map and the rules behind it are in
+[`docs/architecture.md`](docs/architecture.md) and the tree in
+[`docs/developer-onboarding.md`](docs/developer-onboarding.md).
 
-- `domain/` -- entities, value objects, repository interfaces. No imports from
-  `infrastructure/`, no HTTP, no storage types.
-- `infrastructure/http/` -- handlers and request/response DTOs.
-- `infrastructure/in_memory/` -- in-memory stubs (only `user_management` has one today).
-- `infrastructure/postgres/` -- the Postgres repository and the context's embedded SQL migrations;
-  `cmd/api/main.go` wires it, and `DATABASE_URL` is required (see
-  [Using Postgres](docs/developer-onboarding.md#using-postgres)).
-- `cmd/api/main.go` -- the composition root; the only place that wires concrete types.
+Not obvious from the code:
 
-Contexts today: `task_management`, `user_management`. A context must not import another
-context's `domain` package directly; share identifiers as values or introduce an explicit
-anti-corruption seam.
-
-`deploy/` holds deployment config: the kind cluster config and the Kubernetes manifests (the API and its
-Postgres StatefulSet; credentials come from a gitignored `deploy/k8s/base/postgres.env`), used by
-[Running the API in kind](docs/running-in-kind.md). It is not a context and has no Go code.
-
-`compose.yaml` starts the dev Postgres, and the API image under the `api` profile, which CI's `e2e` job
-runs the Bruno collection against; see [Using Postgres](docs/developer-onboarding.md#using-postgres).
-Credentials come from `.env` (copied from `.env.example`).
-
-`bruno/` holds the Bruno collection that tests a running API end to end; see
-[End-to-end tests with Bruno](docs/developer-onboarding.md#end-to-end-tests-with-bruno).
-
-`internal/archtest/` is not a context either: its tests enforce the import rules above and in
-[`docs/architecture.md`](docs/architecture.md). Break one and `go test ./...` fails. The tests check production files only, so an import
-in a `_test.go` file is not caught. They ban every import between the two contexts, not
-only of `domain`; an anti-corruption seam needs a deliberate change to the tests. One test there also fails if the
-Postgres image tag differs between `compose.yaml`, `deploy/k8s/base/postgres.yaml`, and `testsupport.PostgresImage`;
-bump all three together.
-
-`internal/testsupport/` is not a context: it starts the real Postgres container tests use (see
-[Container runtime for tests](docs/developer-onboarding.md#container-runtime-for-tests)). Production code must
-not import it; `archtest` enforces that. `go test ./...` and the `pre-push` hook need a container runtime, because the API's tests start a real
-Postgres. Tests that touch it need `TESTCONTAINERS_RYUK_DISABLED=true` on Podman; the `pre-push` hook sets it (and
-`DOCKER_HOST` on Windows) when unset, but a manual `go test` does not. See
-[Container runtime for tests](docs/developer-onboarding.md#container-runtime-for-tests).
-
-`internal/openapi/` is not a context: it holds the API's OpenAPI document and serves it.
-
-`internal/shared_kernel/` holds technical building blocks every context may import, never
-domain concepts. Keep it small: a type that belongs to one context lives in that context.
-
-- `shared_kernel/domainid` -- ids are `PREFIX-BODY`: a 4-letter uppercase prefix, a dash,
-  and a 10-character Crockford base32 body (e.g. `TASK-7K2QXM9PZT`). Each context defines
-  its own typed id (a struct with an unexported field) over `domainid.New`/`Parse`;
-  `domainid` holds no context's prefixes. Prefixes in use: `TASK` (task ids); `USER` is
-  reserved for `user_management` user ids, and `task_management`'s `OwnerID` parses it
-  today ahead of that context's `UserID`. When `UserID` is added, it must use the same
-  prefix.
-- `shared_kernel/migrate` -- applies a context's embedded `NNNN_name.sql` files to that context's own
-  Postgres schema under an advisory lock. It takes the schema name and files as arguments and holds no
-  context's SQL.
-- `shared_kernel/requestid` -- `X-Request-ID` middleware, context accessors, and the slog
-  handler that adds `request_id` to log entries; `shared_kernel/accesslog` -- the Debug-level
-  access log; `shared_kernel/safeheaders` -- `Cache-Control: no-store` and `nosniff` on every
-  response. All three are wired once, in `run`, so a new route needs none of them; see [`docs/request-pipeline.md`](docs/request-pipeline.md).
+- A context must not import another context's `domain` package; share identifiers as values
+  or introduce an explicit anti-corruption seam. `internal/archtest/` bans every import between
+  the two contexts and checks production files only, so an import in a `_test.go` file is not
+  caught. An anti-corruption seam needs a deliberate change to those tests.
+- `internal/shared_kernel/` holds technical building blocks, never domain concepts. Keep it
+  small: a type that belongs to one context lives in that context.
+- Ids are `PREFIX-BODY` (`shared_kernel/domainid`); each context defines its own typed id. `TASK`
+  is in use. `USER` is reserved for `user_management`, and `task_management`'s `OwnerID` parses
+  it today ahead of that context's `UserID`, which must use the same prefix.
+- `requestid`, `accesslog`, and `safeheaders` are wired once, in `run`, so a new route needs none of
+  them; see [`docs/request-pipeline.md`](docs/request-pipeline.md).
+- `go test ./...` and the `pre-push` hook need a container runtime, because the tests start a
+  real Postgres. On Podman, a manual `go test` needs `TESTCONTAINERS_RYUK_DISABLED=true`; see
+  [Container runtime for tests](docs/developer-onboarding.md#container-runtime-for-tests).
+- The Postgres image tag is pinned in `compose.yaml`, `deploy/k8s/base/postgres.yaml`,
+  `testsupport.PostgresImage`, and the workflows; a test in `archtest` fails when they differ.
+- The remaining top-level directories (`deploy/`, `bruno/`, `compose.yaml`, `internal/openapi/`,
+  `internal/testsupport/`) are described in the onboarding guide.
 
 ## Project-specific rules
 
@@ -81,6 +49,9 @@ domain concepts. Keep it small: a type that belongs to one context lives in that
   to it. Do not leak storage types through them.
 - Hooks live in `.githooks/` and are activated with `git config core.hooksPath .githooks`.
   Run that once per clone.
+- Commit on a feature branch, never on `main`. When a skill says "commit to the current branch" and
+  you are on `main`, create the branch first. The baseline's wait-for-approval rule still applies
+  unless the request asks for the commit.
 - [`internal/openapi/openapi.yaml`](internal/openapi/openapi.yaml) is the hand-written
   description of the HTTP API, embedded and served at `GET /openapi.yaml` by its package.
   A change to a route, DTO, or status changes it in the same commit; follow
