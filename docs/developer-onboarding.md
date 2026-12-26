@@ -95,8 +95,10 @@ rules and guidelines that keep it in shape), see [Architecture](architecture.md)
 
 ## Running the API
 
+The API needs a Postgres, so start the [dev database](#using-postgres) first. Then:
+
 ```sh
-go run ./cmd/api
+DATABASE_URL='postgres://tasks:change-me@127.0.0.1:5432/tasks?sslmode=disable' go run ./cmd/api
 ```
 
 The server listens on `127.0.0.1`, on the port in the `PORT` environment variable (default
@@ -115,7 +117,7 @@ one, and it is not authenticated, so use it to correlate log lines, not as proof
 called), and the server's log entries for that request include it as `request_id`. Logs go to
 stderr as `key=value` text. Set `LOG_LEVEL=debug` (default `info`; an unrecognized value logs a
 warning and uses `info`) to log every request with its id, status and duration:
-`LOG_LEVEL=debug go run ./cmd/api`. Task routes are registered in
+`LOG_LEVEL=debug` in front of the command above. Task routes are registered in
 [`task_handler.go`](../internal/task_management/infrastructure/http/task_handler.go), and
 [`openapi.Mount`](../internal/openapi/openapi.go) serves the OpenAPI document. Errors
 from the task handlers are RFC 9457 `application/problem+json` responses; an unknown path or
