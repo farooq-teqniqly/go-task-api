@@ -10,9 +10,11 @@ and fail the other.
 
 Use the ref the user gave; default to `main`. Run `git rev-parse <ref>`. The diff is
 `git diff --merge-base <ref>` plus `git ls-files --others --exclude-standard`; the commits are
-`git log <ref>..HEAD --oneline`. Stop here if the ref is bad or the diff is empty.
+`git log <ref>..HEAD --oneline`. Stop here if the ref is bad, or if both the diff and the untracked
+list are empty. Read the untracked files too; the commands only name them.
 
-Size it: `git diff --merge-base <ref> --shortstat`.
+Size it: the `--shortstat` total of `git diff --merge-base <ref>` plus the line count of each
+untracked file (`git ls-files --others --exclude-standard | xargs wc -l`).
 
 - **Small** (under about 400 changed lines): review both axes yourself, inline.
 - **Large**: one sub-agent per axis, in parallel, each given the diff commands, its sources, and
@@ -22,8 +24,8 @@ Size it: `git diff --merge-base <ref> --shortstat`.
 
 In order: an issue number in a commit message (`Closes #N`); a path or number the user gave; a
 doc under `docs/` matching the branch. Read an issue with
-`gh api repos/{owner}/{repo}/issues/<n> --jq '.title, .body'` (never `gh issue view`; see the
-global `CLAUDE.md`). For a child ticket, read its parent spec too. No spec found: ask once; if there
+`gh api repos/{owner}/{repo}/issues/<n> --jq '.title, .body'`; `gh issue view` and `gh pr view` fail
+here with a GraphQL `projectCards` error. For a child ticket, read its parent spec too. No spec found: ask once; if there
 is none, skip the Spec axis and say so.
 
 ## 3. Standards axis
@@ -33,7 +35,7 @@ diff touches. Mechanical rules (gofmt, vet, markdownlint, the archtest rules, th
 to the checks; skip them.
 
 Report every documented-rule violation with the rule's file and wording, and the hunk. Check the
-rules reviewers miss most: the docs-current rule (does each staged doc statement still hold),
+rules reviewers miss most: the docs-current rule (does each doc statement the diff touches or makes stale still hold),
 test naming and Arrange/Act/Assert, exported doc comments, error wrapping, U.S. English,
 Conventional Commit subject and the attribution line.
 
@@ -56,7 +58,8 @@ Quote the spec line for each finding:
 ## 5. Report
 
 Two sections, `## Standards` and `## Spec`, each ordered by severity, each finding as
-`file:line - finding - quoted rule or spec line`. Do not merge or rerank across axes. End with
+`file:line - finding - quoted rule or spec line`. A skipped axis keeps its heading with one
+line saying it was skipped and why. Do not merge or rerank across axes. End with
 one line: the finding count per axis and the worst finding within each.
 
 Done when every acceptance criterion and every changed file is accounted for on its axis.
