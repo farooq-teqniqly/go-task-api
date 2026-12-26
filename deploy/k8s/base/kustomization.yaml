@@ -6,8 +6,8 @@ resources:
   - service.yaml
 # postgres.env is gitignored; copy postgres.env.example to create it. The generator adds no
 # hash suffix, so the manifests can name the Secret directly.
-# That also means changing the password does not restart pods; delete them to pick it up (and
-# Postgres keeps the password it was first initialized with, so recreate the volume claim too).
+# That also means changing the password does not restart pods, and Postgres keeps the password
+# it was first initialized with; docs/running-in-kind.md describes how to rotate it.
 secretGenerator:
   - name: postgres-credentials
     envs:
