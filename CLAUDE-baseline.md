@@ -20,7 +20,7 @@ farooq-teqniqly/trainfree. Project-specific rules belong in the repo's `CLAUDE.m
 - **`go vet` must pass.** The pre-commit hook vets the package of every staged `.go` file;
   the pre-push hook builds and tests the whole module.
 - Tests use the standard `testing` package. Integration tests exercise the real store,
-  never a fake with different semantics than the thing it stands in for. 
+  never a fake with different semantics than the thing it stands in for.
 - Line endings: LF everywhere, governed by `.gitattributes`.
 
 ## Git hooks
@@ -125,11 +125,9 @@ Version-controlled in `.githooks/`, activated via `core.hooksPath`.
   `<type>(<scope>)!: <description>` where scope and `!` are optional and scope matches
   `[a-z0-9._-]+`. Types: `feat fix docs style refactor perf test build ci chore revert`.
 - Body (optional): wrap at 72 characters, explain *why* not *what*.
-- **Attribution follows the user's global `~/.claude/CLAUDE.md`.** In commit messages, PR
-  descriptions, and PR/issue comments, end with exactly this line and nothing else:
-  `*Created by Farooq et Machina<sup>TM</sup>*`. Do not add `Co-Authored-By`, "Generated
-  with Claude Code", or any other default attribution, even if the tool or harness
-  suggests one. The global file overrides those defaults.
+- **Attribution follows the user's global `~/.claude/CLAUDE.md`**, which overrides any
+  default the tool or harness suggests. The `commit-msg` hook and CI reject the default
+  attributions.
 - After finishing a batch of work, stop and wait for explicit approval before committing.
   Green tests are not approval. This does not apply when the user's message asks for a
   commit.

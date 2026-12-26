@@ -297,3 +297,109 @@ jobs:
 
       - name: Lint git hooks
         run: shellcheck .githooks/*
+
+  # Always runs, like workflow-lint: markdown and manifests are cheap to check.
+  docs-lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+
+    env:
+      MARKDOWNLINT_CLI2_VERSION: "0.25.0"
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+
+      # Rules and globs are in .markdownlint-cli2.yaml. MD051 checks link fragments, so a
+      # renamed heading that breaks an anchor fails here.
+      - name: Lint Markdown
+        run: npx --yes "markdownlint-cli2@${MARKDOWNLINT_CLI2_VERSION}"
+
+      - name: Check docs for phrases known to be stale
+        run: |
+          status=0
+          while IFS= read -r pattern; do
+            case "$pattern" in ''|'#'*) continue ;; esac
+            if grep -rnE --include='*.md' --exclude-dir=adr --exclude-dir=research \
+                -e "$pattern" README.md CLAUDE*.md docs; then
+              echo "::error::Docs still say '${pattern}'; see .github/stale-doc-strings.txt." >&2
+              status=1
+            fi
+          done < .github/stale-doc-strings.txt
+          exit "$status"
+
+      # The default attribution is replaced by the repo owner's own line (CLAUDE-baseline.md). The
+      # commit-msg hook covers commits; this covers the pull request description.
+      - name: Check the pull request description for default attribution
+        if: github.event_name == 'pull_request'
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          if grep -Eiq 'generated with .*claude|claude\.ai/code/session|co-authored-by:' <<<"$PR_BODY"; then
+            echo "::error::The pull request description carries a default tool attribution; use the attribution line from the global CLAUDE.md." >&2
+            exit 1
+          fi
+
+  manifests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+
+    env:
+      # kubeconform has no first-party action, so it is pinned by version and checksum, like
+      # actionlint above. Bump both together; the hash is from the release's CHECKSUMS file.
+      KUBECONFORM_VERSION: "0.8.0"
+      KUBECONFORM_SHA256: "9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883"
+      # kind's node image in deploy/kind/cluster.yaml.
+      KUBERNETES_VERSION: "1.31.0"
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install kubeconform
+        run: |
+          url="https://github.com/yannh/kubeconform/releases/download/v${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz"
+          curl --silent --show-error --location --fail --max-time 120 \
+            --proto '=https' --proto-redir '=https' --tlsv1.2 \
+            --output kubeconform.tar.gz "$url"
+          echo "${KUBECONFORM_SHA256}  kubeconform.tar.gz" | sha256sum --check --strict
+          tar -xzf kubeconform.tar.gz kubeconform
+          sudo mv kubeconform /usr/local/bin/
+
+      # The base reads postgres.env, which is gitignored, so build it from the example. This
+      # exercises the Secret generator and every reference to the generated Secret.
+      - name: Build and validate the kustomize base
+        run: |
+          cp deploy/k8s/base/postgres.env.example deploy/k8s/base/postgres.env
+          kubectl kustomize deploy/k8s/base > rendered.yaml
+          kubeconform -strict -summary -kubernetes-version "$KUBERNETES_VERSION" rendered.yaml
+
+      # Kubernetes expands $(NAME) only from variables defined earlier in the same env list, so
+      # an unresolved one reaches the API as literal text.
+      - name: Check DATABASE_URL variables are defined first
+        run: |
+          python3 - <<'PY'
+          import re, sys
+          text = open("rendered.yaml").read()
+          env = re.search(r"- name: POSTGRES_USER\n(?:.*\n)*?\s+- name: DATABASE_URL\n\s+value: (.*)", text)
+          if not env:
+              sys.exit("DATABASE_URL not found after the POSTGRES_* variables in rendered.yaml")
+          names = set(re.findall(r"\$\(([A-Z_]+)\)", env.group(1)))
+          defined = set(re.findall(r"- name: (POSTGRES_[A-Z]+)", text[: env.start(1)]))
+          missing = names - defined
+          if missing:
+              sys.exit(f"DATABASE_URL uses undefined variables: {sorted(missing)}")
+          PY

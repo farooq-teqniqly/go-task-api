@@ -21,6 +21,14 @@ case "$subject" in
 		;;
 esac
 
+# Default tool attribution is replaced by the repo's own line (see CLAUDE-baseline.md).
+if grep -Eiq '^(co-authored-by|claude-session):|generated with .*claude|claude\.ai/code/session' "$msg_file"; then
+	echo "Aborting commit: the message carries a default tool attribution." >&2
+	echo "  Remove Co-Authored-By, Claude-Session, and 'Generated with' lines; end with the" >&2
+	echo "  attribution line from your global CLAUDE.md instead." >&2
+	exit 1
+fi
+
 types='feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert'
 pattern="^(${types})(\([a-z0-9._-]+\))?!?: .+"
 
