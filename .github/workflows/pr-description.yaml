@@ -1,0 +1,27 @@
+# Rejects a pull request description that carries a default tool attribution. It is its own
+# workflow because it must run when the description is edited, and adding `edited` to ci.yaml
+# would cancel and restart the build, e2e, and analysis jobs on every edit.
+name: PR description
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions: {}
+
+jobs:
+  attribution:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      # The same patterns as the commit-msg hook. Only lines that credit a tool match, so a
+      # human co-author or prose that mentions the phrases passes.
+      - name: Check for default tool attribution
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          if grep -Eiq '^[^[:alnum:]]*generated with \[?claude|^claude-session:|^co-authored-by:.*(claude|anthropic)|https://claude\.ai/code/session' <<<"$PR_BODY"; then
+            echo "::error::The pull request description carries a default tool attribution; use the attribution line from CLAUDE-baseline.md." >&2
+            exit 1
+          fi

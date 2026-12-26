@@ -340,18 +340,6 @@ jobs:
           done < .github/stale-doc-strings.txt
           exit "$status"
 
-      # The default attribution is replaced by the repo owner's own line (CLAUDE-baseline.md). The
-      # commit-msg hook covers commits; this covers the pull request description.
-      - name: Check the pull request description for default attribution
-        if: github.event_name == 'pull_request'
-        env:
-          PR_BODY: ${{ github.event.pull_request.body }}
-        run: |
-          if grep -Eiq 'generated with .*claude|claude\.ai/code/session|co-authored-by:' <<<"$PR_BODY"; then
-            echo "::error::The pull request description carries a default tool attribution; use the attribution line from the global CLAUDE.md." >&2
-            exit 1
-          fi
-
   manifests:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -363,8 +351,6 @@ jobs:
       # actionlint above. Bump both together; the hash is from the release's CHECKSUMS file.
       KUBECONFORM_VERSION: "0.8.0"
       KUBECONFORM_SHA256: "9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883"
-      # kind's node image in deploy/kind/cluster.yaml.
-      KUBERNETES_VERSION: "1.31.0"
 
     steps:
       - name: Checkout code
@@ -383,26 +369,32 @@ jobs:
           sudo mv kubeconform /usr/local/bin/
 
       # The base reads postgres.env, which is gitignored, so build it from the example. This
-      # exercises the Secret generator and every reference to the generated Secret.
+      # exercises the Secret generator and every reference to the generated Secret. Schemas come
+      # from the Kubernetes version of the kind nodes in deploy/kind/cluster.yaml.
       - name: Build and validate the kustomize base
         run: |
           cp deploy/k8s/base/postgres.env.example deploy/k8s/base/postgres.env
           kubectl kustomize deploy/k8s/base > rendered.yaml
-          kubeconform -strict -summary -kubernetes-version "$KUBERNETES_VERSION" rendered.yaml
+          version=$(grep -oE 'kindest/node:v[0-9]+\.[0-9]+\.[0-9]+' deploy/kind/cluster.yaml | head -n 1 | sed 's/.*:v//')
+          [ -n "$version" ] || { echo "No kindest/node version in deploy/kind/cluster.yaml." >&2; exit 1; }
+          kubeconform -strict -summary -kubernetes-version "$version" rendered.yaml
 
-      # Kubernetes expands $(NAME) only from variables defined earlier in the same env list, so
-      # an unresolved one reaches the API as literal text.
+      # Kubernetes expands $(NAME) only from variables defined earlier in the same container's
+      # env list, so an unresolved one reaches the API as literal text.
       - name: Check DATABASE_URL variables are defined first
         run: |
-          python3 - <<'PY'
-          import re, sys
-          text = open("rendered.yaml").read()
-          env = re.search(r"- name: POSTGRES_USER\n(?:.*\n)*?\s+- name: DATABASE_URL\n\s+value: (.*)", text)
-          if not env:
-              sys.exit("DATABASE_URL not found after the POSTGRES_* variables in rendered.yaml")
-          names = set(re.findall(r"\$\(([A-Z_]+)\)", env.group(1)))
-          defined = set(re.findall(r"- name: (POSTGRES_[A-Z]+)", text[: env.start(1)]))
-          missing = names - defined
-          if missing:
-              sys.exit(f"DATABASE_URL uses undefined variables: {sorted(missing)}")
-          PY
+          kubectl create --dry-run=client --validate=false --output json --filename rendered.yaml |
+            jq --slurp '[.[] | select(.kind == "Deployment" and .metadata.name == "go-task-api")
+              | .spec.template.spec.containers[] | select(.name == "go-task-api") | .env] | add // empty' > env.json
+          [ -s env.json ] || { echo "The go-task-api container has no env in rendered.yaml." >&2; exit 1; }
+          problems=$(jq --raw-output '
+            (map(.name) | index("DATABASE_URL")) as $i
+            | if $i == null then "DATABASE_URL is not set"
+              else ([.[$i].value | scan("\\$\\(([A-Z_]+)\\)") | .[0]]) as $refs
+                | (.[:$i] | map(.name)) as $before
+                | ($refs - $before)[] | "not defined before DATABASE_URL: \(.)"
+              end' env.json)
+          if [ -n "$problems" ]; then
+            echo "$problems" >&2
+            exit 1
+          fi

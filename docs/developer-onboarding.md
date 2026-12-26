@@ -370,8 +370,9 @@ instead.
 | `analyze` | After `build` passes, sends the sources and coverage to SonarQube Cloud on a separate runner and waits for the quality gate |
 | `e2e` | With Podman, starts Postgres and the [container image](#in-a-container) from the [compose profile](#using-postgres), checks that a foreign `Host` gets 421, runs the [Bruno collection](#end-to-end-tests-with-bruno) against it, then restarts the API and checks that a task is still there |
 | `workflow-lint` | `actionlint` on the workflows and `shellcheck` on `.githooks/` |
-| `docs-lint` | `markdownlint-cli2` (rules in `.markdownlint-cli2.yaml`, including link fragments), a check that no doc still says a phrase listed in `.github/stale-doc-strings.txt`, and a check that a pull request description carries no default tool attribution |
-| `manifests` | Renders `deploy/k8s/base` with `kubectl kustomize` (from `postgres.env.example`), validates it with `kubeconform` against the kind node's Kubernetes version, and checks that `DATABASE_URL` only expands variables defined before it |
+| `docs-lint` | `markdownlint-cli2` (rules in `.markdownlint-cli2.yaml`, including link fragments), and a check that no doc still says a phrase listed in `.github/stale-doc-strings.txt` |
+| `PR description` (its own workflow, so editing the description re-runs it) | Rejects a pull request description that carries a default tool attribution |
+| `manifests` | Renders `deploy/k8s/base` with `kubectl kustomize` (from `postgres.env.example`), validates it with `kubeconform` against the Kubernetes version of the kind nodes in `deploy/kind/cluster.yaml`, and checks that `DATABASE_URL` only expands variables defined before it |
 
 Notes:
 

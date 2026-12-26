@@ -125,9 +125,10 @@ Version-controlled in `.githooks/`, activated via `core.hooksPath`.
   `<type>(<scope>)!: <description>` where scope and `!` are optional and scope matches
   `[a-z0-9._-]+`. Types: `feat fix docs style refactor perf test build ci chore revert`.
 - Body (optional): wrap at 72 characters, explain *why* not *what*.
-- **Attribution follows the user's global `~/.claude/CLAUDE.md`**, which overrides any
-  default the tool or harness suggests. The `commit-msg` hook and CI reject the default
-  attributions.
+- **Attribution:** in commit messages, PR descriptions, and PR/issue comments, end with exactly
+  this line and nothing else: `*Created by Farooq et Machina<sup>TM</sup>*`. It matches the user's
+  global `~/.claude/CLAUDE.md` and overrides any default the tool or harness suggests. The
+  `commit-msg` hook and CI reject the default attributions.
 - After finishing a batch of work, stop and wait for explicit approval before committing.
   Green tests are not approval. This does not apply when the user's message asks for a
   commit.
