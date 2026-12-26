@@ -20,8 +20,8 @@ import (
 	"github.com/farooq-teqniqly/go-task-api/internal/shared_kernel/accesslog"
 	"github.com/farooq-teqniqly/go-task-api/internal/shared_kernel/requestid"
 	"github.com/farooq-teqniqly/go-task-api/internal/shared_kernel/safeheaders"
+	"github.com/farooq-teqniqly/go-task-api/internal/task_management/domain"
 	taskhttp "github.com/farooq-teqniqly/go-task-api/internal/task_management/infrastructure/http"
-	"github.com/farooq-teqniqly/go-task-api/internal/task_management/infrastructure/in_memory"
 )
 
 const (
@@ -45,10 +45,11 @@ func main() {
 }
 
 // serve does the process-level setup that depends on the environment, then hands over to
-// run: it arranges for Ctrl+C or SIGTERM to cancel a context and opens the listener on the
-// address from listenAddr. It returns when run does.
+// run: it arranges for Ctrl+C or SIGTERM to cancel a context, picks the repository with
+// openTaskRepository (Postgres when DATABASE_URL is set, otherwise in-memory) before it listens,
+// and opens the listener on the address from listenAddr. It returns when run does.
 // It touches the real environment, so only its rejection of a bad setting is unit-tested; run
-// is the tested seam.
+// and openTaskRepository are the tested seams.
 func serve() error {
 	level, levelErr := logLevel(os.Getenv)
 	opts := &slog.HandlerOptions{Level: level}
@@ -65,6 +66,16 @@ func serve() error {
 		return err
 	}
 
+	repo, closeRepo, err := openTaskRepository(ctx, os.Getenv, databaseConnectWindow)
+	if err != nil {
+		return err
+	}
+	defer closeRepo()
+	handler, err := newHandler(time.Now, repo)
+	if err != nil {
+		return err
+	}
+
 	addr := listenAddr(os.Getenv)
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
@@ -72,7 +83,7 @@ func serve() error {
 	}
 	slog.Info("listening", "addr", ln.Addr().String())
 
-	return run(ctx, ln, time.Now, slog.Default(), requireHost)
+	return run(ctx, ln, handler, slog.Default(), requireHost)
 }
 
 // listenAddr builds the listen address from the BIND_HOST (default 127.0.0.1) and PORT
@@ -127,12 +138,12 @@ func logLevel(getenv func(string) string) (slog.Level, error) {
 	return level, nil
 }
 
-// newHandler is the composition root, like service registration in Program.cs. It creates
-// the in-memory repository, passes it and the clock to the task handler, and returns the
-// handler's routes plus the OpenAPI document. It does the wiring and nothing else, so a test
+// newHandler is the composition root, like service registration in Program.cs. It passes the
+// repository and the clock to the task handler, and returns the handler's routes plus the
+// OpenAPI document. It does the wiring and nothing else, so a test
 // can build the same object graph that production uses.
-func newHandler(now func() time.Time) (http.Handler, error) {
-	tasks, err := taskhttp.NewTaskHandler(in_memory.NewTaskRepository(), now)
+func newHandler(now func() time.Time, repo domain.TaskRepository) (http.Handler, error) {
+	tasks, err := taskhttp.NewTaskHandler(repo, now)
 	if err != nil {
 		return nil, fmt.Errorf("creating task handler: %w", err)
 	}
@@ -188,19 +199,13 @@ func isLoopbackHost(hostport string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// run builds the handler, wraps it in the safe headers, request id, access log and host guard, outermost
+// run wraps handler in the safe headers, request id, access log and host guard, outermost
 // first, and serves requests on ln until ctx is cancelled, then shuts down gracefully: the server
 // stops accepting connections and lets in-flight requests finish for up to
 // shutdownTimeout. It returns nil after a clean shutdown and an error if serving or
-// shutting down fails. ctx plays the role of a CancellationToken, now is the clock handed
-// to the handler so tests can fix the time, logger receives the access log, and
+// shutting down fails. ctx plays the role of a CancellationToken, logger receives the access log, and
 // requireLoopbackHost is passed to guardHost.
-func run(ctx context.Context, ln net.Listener, now func() time.Time, logger *slog.Logger, requireLoopbackHost bool) error {
-	handler, err := newHandler(now)
-	if err != nil {
-		return err
-	}
-
+func run(ctx context.Context, ln net.Listener, handler http.Handler, logger *slog.Logger, requireLoopbackHost bool) error {
 	// The safe headers are outermost so no response, even a host-guard rejection, lacks them.
 	// The request id comes next so a rejection still has an id, and the access log sits
 	// inside it so its entries carry that id.

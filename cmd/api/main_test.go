@@ -19,11 +19,22 @@ import (
 	"time"
 
 	"github.com/farooq-teqniqly/go-task-api/internal/shared_kernel/requestid"
+	"github.com/farooq-teqniqly/go-task-api/internal/task_management/infrastructure/in_memory"
 )
 
 const testOwner = "USER-7K2QXM9PZT"
 
 var testNow = func() time.Time { return time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC) }
+
+func memoryHandler(t *testing.T) http.Handler {
+	t.Helper()
+	h, err := newHandler(testNow, in_memory.NewTaskRepository())
+	if err != nil {
+		t.Fatalf("newHandler() error = %v", err)
+	}
+
+	return h
+}
 
 func postTask(t *testing.T, baseURL, title string) (*http.Response, []byte) {
 	t.Helper()
@@ -51,10 +62,7 @@ func postTask(t *testing.T, baseURL, title string) (*http.Response, []byte) {
 
 func TestNewHandler_WiredGraph_CreatesThenReadsTask(t *testing.T) {
 	t.Parallel()
-	h, err := newHandler(testNow)
-	if err != nil {
-		t.Fatalf("newHandler() error = %v", err)
-	}
+	h := handlerOverPostgres(t, pg.NewDatabase(t))
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 
@@ -83,10 +91,7 @@ func TestNewHandler_WiredGraph_CreatesThenReadsTask(t *testing.T) {
 
 func TestNewHandler_WiredGraph_ServesTheOpenAPIDocument(t *testing.T) {
 	t.Parallel()
-	h, err := newHandler(testNow)
-	if err != nil {
-		t.Fatalf("newHandler() error = %v", err)
-	}
+	h := memoryHandler(t)
 	rec := httptest.NewRecorder()
 
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/openapi.yaml", nil))
@@ -105,7 +110,8 @@ func TestRun_ContextCancelled_ServesThenShutsDownGracefully(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	done := make(chan error, 1)
-	go func() { done <- run(ctx, ln, testNow, slog.Default(), false) }()
+	handler := memoryHandler(t)
+	go func() { done <- run(ctx, ln, handler, slog.Default(), false) }()
 
 	resp, body := postTask(t, "http://"+ln.Addr().String(), "served")
 	if resp.StatusCode != http.StatusCreated {
@@ -232,7 +238,8 @@ func TestRun_LoopbackListenerForeignHost_Rejects(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- run(ctx, ln, testNow, slog.Default(), false) }()
+	handler := memoryHandler(t)
+	go func() { done <- run(ctx, ln, handler, slog.Default(), false) }()
 	t.Cleanup(func() {
 		cancel()
 		<-done
@@ -278,7 +285,8 @@ func TestRun_CancelledWithRequestInFlight_LetsItFinish(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	done := make(chan error, 1)
-	go func() { done <- run(ctx, ln, testNow, slog.Default(), false) }()
+	handler := memoryHandler(t)
+	go func() { done <- run(ctx, ln, handler, slog.Default(), false) }()
 	conn, err := net.Dial("tcp", ln.Addr().String())
 	if err != nil {
 		t.Fatalf("dial: %v", err)
@@ -330,7 +338,8 @@ func TestRun_Requests_AnswerWithRequestID(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- run(ctx, ln, testNow, slog.Default(), false) }()
+	handler := memoryHandler(t)
+	go func() { done <- run(ctx, ln, handler, slog.Default(), false) }()
 	t.Cleanup(func() {
 		cancel()
 		<-done
@@ -437,7 +446,8 @@ func TestRun_Requests_AreAccessLoggedWithRequestID(t *testing.T) {
 	logger := slog.New(requestid.NewLogHandler(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- run(ctx, ln, testNow, logger, false) }()
+	handler := memoryHandler(t)
+	go func() { done <- run(ctx, ln, handler, logger, false) }()
 	t.Cleanup(func() {
 		cancel()
 		<-done
@@ -494,7 +504,8 @@ func startRun(t *testing.T, wrap func(net.Listener) net.Listener) string {
 	addr := ln.Addr().String()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- run(ctx, wrap(ln), testNow, slog.Default(), false) }()
+	handler := memoryHandler(t)
+	go func() { done <- run(ctx, wrap(ln), handler, slog.Default(), false) }()
 	t.Cleanup(func() {
 		cancel()
 		<-done
@@ -586,7 +597,8 @@ func TestRun_RequiredHostCheckOnWiderBinding_RejectsForeignHost(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- run(ctx, wildcardListener{ln}, testNow, slog.Default(), true) }()
+	handler := memoryHandler(t)
+	go func() { done <- run(ctx, wildcardListener{ln}, handler, slog.Default(), true) }()
 	t.Cleanup(func() {
 		cancel()
 		<-done

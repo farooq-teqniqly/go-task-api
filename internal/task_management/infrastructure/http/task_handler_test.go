@@ -19,7 +19,6 @@ import (
 
 	"github.com/farooq-teqniqly/go-task-api/internal/shared_kernel/requestid"
 	"github.com/farooq-teqniqly/go-task-api/internal/task_management/domain"
-	"github.com/farooq-teqniqly/go-task-api/internal/task_management/infrastructure/in_memory"
 
 	taskhttp "github.com/farooq-teqniqly/go-task-api/internal/task_management/infrastructure/http"
 )
@@ -407,7 +406,7 @@ func TestTaskHandler_List_InvalidOwner_ReturnsProblem(t *testing.T) {
 func newTestHandlerWithClock(t *testing.T, now func() time.Time) http.Handler {
 	t.Helper()
 
-	return newRoutes(t, in_memory.NewTaskRepository(), now)
+	return newRoutes(t, newPostgresRepo(t), now)
 }
 
 func TestTaskHandler_Transition_Scenarios_ReturnsUpdatedTask(t *testing.T) {
@@ -586,7 +585,7 @@ func TestTaskHandler_Transition_NoOpOverlappingChange_KeepsTheChange(t *testing.
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			now := fixedNow
-			repo := &overlappingRepository{TaskRepository: in_memory.NewTaskRepository()}
+			repo := &overlappingRepository{TaskRepository: newPostgresRepo(t)}
 			h := newRoutes(t, repo, func() time.Time { return now })
 			target := "/tasks/" + createTask(t, h, ownerA, "Race me").ID
 			if tt.completeFirst {
@@ -688,7 +687,7 @@ func TestTaskHandler_UnexpectedFailure_ReturnsGeneric500WithoutLeaking(t *testin
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			stored := in_memory.NewTaskRepository()
+			stored := newPostgresRepo(t)
 			id := seedTask(t, stored, tt.completeFirst)
 			clock := working
 			if tt.clock != nil {
@@ -744,7 +743,7 @@ func TestTaskHandler_CancelledRequest_ReturnsServiceUnavailableWithoutErrorLog(t
 			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 			t.Cleanup(func() { slog.SetDefault(previous) })
 			// Unchecked: the client that would read this 503 is gone, so the spec omits it.
-			taskHandler, err := taskhttp.NewTaskHandler(in_memory.NewTaskRepository(), func() time.Time { return fixedNow })
+			taskHandler, err := taskhttp.NewTaskHandler(newPostgresRepo(t), func() time.Time { return fixedNow })
 			if err != nil {
 				t.Fatalf("NewTaskHandler() error = %v", err)
 			}
@@ -779,7 +778,7 @@ func TestNewTaskHandler_MissingDependency_ReturnsError(t *testing.T) {
 		want  error
 	}{
 		{"nil repository", nil, clock, taskhttp.ErrRepositoryRequired},
-		{"nil clock", in_memory.NewTaskRepository(), nil, taskhttp.ErrClockRequired},
+		{"nil clock", newPostgresRepo(t), nil, taskhttp.ErrClockRequired},
 	}
 
 	for _, tt := range tests {
@@ -894,7 +893,7 @@ func TestTaskHandler_UnexpectedFailure_LogsTheRequestID(t *testing.T) {
 	previous := slog.Default()
 	slog.SetDefault(slog.New(requestid.NewLogHandler(slog.NewTextHandler(&logs, nil))))
 	t.Cleanup(func() { slog.SetDefault(previous) })
-	repo := &failingRepository{TaskRepository: in_memory.NewTaskRepository(), listErr: errors.New("store down")}
+	repo := &failingRepository{TaskRepository: newPostgresRepo(t), listErr: errors.New("store down")}
 	h := newRoutes(t, repo, func() time.Time { return fixedNow })
 	req := httptest.NewRequest(http.MethodGet, "/tasks", nil)
 	req.Header.Set(requestid.Header, "req-123")

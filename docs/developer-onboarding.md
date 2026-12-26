@@ -9,6 +9,7 @@ commits.
 - [Setup](#setup)
 - [Project layout](#project-layout)
 - [Running the API](#running-the-api)
+  - [Using Postgres](#using-postgres)
 - [Running tests](#running-tests)
   - [Container runtime for tests](#container-runtime-for-tests)
 - [End-to-end tests with Bruno](#end-to-end-tests-with-bruno)
@@ -133,6 +134,19 @@ tests in `internal/openapi` check the document's own route. The mux's own 404 an
 ```sh
 curl -i -X POST localhost:8080/tasks -H "X-Owner-ID: USER-7K2QXM9PZT" \
   -H "Content-Type: application/json" -d '{"title":"try it"}'
+```
+
+### Using Postgres
+
+Set `DATABASE_URL` to a PostgreSQL connection string and the API stores tasks there instead of in
+memory, so they survive a restart. At startup it retries the first connection with backoff for about
+30 seconds, applies the context's pending migrations (see
+[`openTaskRepository`](../cmd/api/store.go)), and only then listens. If the database cannot be
+reached in that window, or a migration fails, the process exits non-zero with the error; it never
+falls back to in-memory. With `DATABASE_URL` unset the in-memory repository serves, as before.
+
+```sh
+DATABASE_URL='postgres://user:password@localhost:5432/tasks?sslmode=disable' go run ./cmd/api
 ```
 
 ### In a container

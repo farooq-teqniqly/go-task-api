@@ -16,10 +16,11 @@ until you see the whole path.
 |---|---|---|
 | `main` | Calls `serve`, logs and exits non-zero on error | Not unit-tested; checked by hand |
 | `logLevel` | Reads `LOG_LEVEL` (default `info`; an unknown value is reported so `serve` can warn) | `TestLogLevel_...` |
-| `serve` | Installs the logger that adds the request id, opens the listener, and arranges for Ctrl+C to cancel a context | `TestServe_...` covers a bad setting; the rest is checked by hand |
+| `serve` | Installs the logger that adds the request id, arranges for Ctrl+C to cancel a context, picks the repository, and opens the listener | `TestServe_...` covers a bad setting; the rest is checked by hand |
 | `requireLoopbackHost` | Reads `REQUIRE_LOOPBACK_HOST`, which keeps the host check on for a wider binding | `TestRequireLoopbackHost_...` |
 | `listenAddr` | Builds the listen address from `BIND_HOST` and `PORT` | `TestListenAddr_...` |
-| `run` | Builds the handler, wraps it in `safeheaders.Middleware` (outermost), `requestid.Middleware`, `accesslog.Middleware` and `guardHost`, serves until the context is cancelled, then shuts down | `TestRun_...`, including access-log wiring |
+| `openTaskRepository` | Returns the in-memory repository, or with `DATABASE_URL` set a Postgres one: retries the first connection for about 30 seconds with backoff, applies migrations, and returns an error (no in-memory fallback) if either fails | `TestOpenTaskRepository_...`, `TestRetryWithBackoff_...` |
+| `run` | Wraps the handler it is given in `safeheaders.Middleware` (outermost), `requestid.Middleware`, `accesslog.Middleware` and `guardHost`, serves until the context is cancelled, then shuts down | `TestRun_...`, including access-log wiring |
 | `guardHost` | On a loopback listener, or with `REQUIRE_LOOPBACK_HOST`, rejects a foreign `Host` header | `TestGuardHost_...`, `TestRun_...` |
 | `newServer` | Sets the server's timeouts | `TestNewServer_...` |
 | `newHandler` | Wires the repository, handler, routes and OpenAPI document (the composition root) | `TestNewHandler_...` |
@@ -35,11 +36,12 @@ sequenceDiagram
 
     main->>serve: serve()
     serve->>serve: signal.NotifyContext (Ctrl+C or SIGTERM cancels ctx)
-    serve->>serve: requireLoopbackHost, listenAddr (BIND_HOST, PORT), net.Listen
-    serve->>run: run(ctx, listener, time.Now, logger, requireHost)
-    run->>newHandler: newHandler(now)
-    Note over newHandler: NewTaskRepository (in memory)<br/>NewTaskHandler(repo, now)<br/>Routes(): the ServeMux<br/>openapi.Mount wraps the routes
-    newHandler-->>run: http.Handler
+    serve->>serve: requireLoopbackHost, openTaskRepository (DATABASE_URL: in memory when unset)
+    serve->>newHandler: newHandler(time.Now, repo)
+    Note over newHandler: NewTaskHandler(repo, now)<br/>Routes(): the ServeMux<br/>openapi.Mount wraps the routes
+    newHandler-->>serve: http.Handler
+    serve->>serve: listenAddr (BIND_HOST, PORT), net.Listen
+    serve->>run: run(ctx, listener, handler, logger, requireHost)
     Note over run: wraps it, innermost first, in guardHost (loopback listener or REQUIRE_LOOPBACK_HOST),<br/>accesslog, requestid and safeheaders
     run->>Server: go Serve(listener)
     Note over run: blocks in select until ctx is done or Serve fails
