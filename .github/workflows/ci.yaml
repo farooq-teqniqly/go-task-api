@@ -321,14 +321,17 @@ jobs:
 
       # Rules and globs are in .markdownlint-cli2.yaml. MD051 checks link fragments, so a
       # renamed heading that breaks an anchor fails here.
+      - name: Install markdownlint-cli2
+        run: npm install --global --ignore-scripts "markdownlint-cli2@${MARKDOWNLINT_CLI2_VERSION}"
+
       - name: Lint Markdown
-        run: npx --yes "markdownlint-cli2@${MARKDOWNLINT_CLI2_VERSION}"
+        run: markdownlint-cli2
 
       - name: Check docs for phrases known to be stale
         run: |
           status=0
           while IFS= read -r pattern; do
-            case "$pattern" in ''|'#'*) continue ;; esac
+            case "$pattern" in ''|'#'*) continue ;; *) ;; esac
             if grep -rnE --include='*.md' --exclude-dir=adr --exclude-dir=research \
                 -e "$pattern" README.md CLAUDE*.md docs; then
               echo "::error::Docs still say '${pattern}'; see .github/stale-doc-strings.txt." >&2
