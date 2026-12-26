@@ -39,15 +39,10 @@ type Postgres struct {
 // It returns an error, never a skip, when no container runtime is reachable. The container's
 // password is random and lives only as long as the container.
 func StartPostgres(ctx context.Context) (*Postgres, error) {
-	password, err := randomPassword()
-	if err != nil {
-		return nil, err
-	}
-
 	container, err := tcpostgres.Run(ctx, PostgresImage,
 		tcpostgres.WithDatabase("postgres"),
 		tcpostgres.WithUsername("postgres"),
-		tcpostgres.WithPassword(password),
+		tcpostgres.WithPassword(randomPassword()),
 		testcontainers.WithWaitStrategy(
 			wait.ForLog("database system is ready to accept connections").
 				WithOccurrence(2).WithStartupTimeout(startupTimeout)),
@@ -89,13 +84,13 @@ func connect(ctx context.Context, container *tcpostgres.PostgresContainer) (*Pos
 	}, nil
 }
 
-func randomPassword() (string, error) {
+// randomPassword returns 128 random bits in hex. crypto/rand.Read aborts the program rather than
+// return an error, so there is none to handle.
+func randomPassword() string {
 	b := make([]byte, 16)
-	if _, err := rand.Read(b); err != nil {
-		return "", fmt.Errorf("generating password: %w", err)
-	}
+	_, _ = rand.Read(b)
 
-	return hex.EncodeToString(b), nil
+	return hex.EncodeToString(b)
 }
 
 // Terminate closes the admin connection and removes the container.
@@ -111,11 +106,11 @@ func (p *Postgres) NewDatabase(t testing.TB) string {
 	name := fmt.Sprintf("test_%d", p.next.Add(1))
 	quoted := pgx.Identifier{name}.Sanitize()
 
-	if _, err := p.db.ExecContext(ctx, "CREATE DATABASE "+quoted); err != nil {
+	if _, err := p.db.ExecContext(ctx, "CREATE DATABASE "+quoted); err != nil { // NOSONAR: quoted is a pgx-sanitized identifier built from a counter; DDL cannot be parameterized
 		t.Fatalf("creating database %s: %v", name, err)
 	}
 	t.Cleanup(func() {
-		if _, err := p.db.ExecContext(ctx, "DROP DATABASE "+quoted+" WITH (FORCE)"); err != nil {
+		if _, err := p.db.ExecContext(ctx, "DROP DATABASE "+quoted+" WITH (FORCE)"); err != nil { // NOSONAR: same sanitized identifier
 			t.Errorf("dropping database %s: %v", name, err)
 		}
 	})

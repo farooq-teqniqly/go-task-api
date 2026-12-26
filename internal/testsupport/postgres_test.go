@@ -3,6 +3,7 @@ package testsupport_test
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"os"
 	"testing"
 
@@ -57,5 +58,35 @@ func TestNewDatabase_TwoTests_AreIsolated(t *testing.T) {
 	}
 	if found {
 		t.Error("table created in the first database is visible in the second")
+	}
+}
+
+type recordingTB struct {
+	testing.TB
+	cleanups []func()
+	errors   []string
+}
+
+func (r *recordingTB) Helper() {}
+
+func (r *recordingTB) Cleanup(f func()) { r.cleanups = append(r.cleanups, f) }
+
+func (r *recordingTB) Errorf(format string, args ...any) {
+	r.errors = append(r.errors, fmt.Sprintf(format, args...))
+}
+
+func TestNewDatabase_DroppedTwice_ReportsError(t *testing.T) {
+	t.Parallel()
+	rec := &recordingTB{}
+	_ = pg.NewDatabase(rec)
+
+	for range 2 {
+		for _, f := range rec.cleanups {
+			f()
+		}
+	}
+
+	if len(rec.errors) != 1 {
+		t.Errorf("reported errors = %v, want exactly one from the second drop", rec.errors)
 	}
 }

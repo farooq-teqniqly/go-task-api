@@ -2,7 +2,11 @@ package testsupport
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"fmt"
+	"net/url"
+	"runtime"
 	"testing"
 )
 
@@ -60,5 +64,59 @@ func TestStartPostgres_CanceledContext_ReturnsRuntimeError(t *testing.T) {
 	}
 	if pg != nil {
 		t.Error("StartPostgres returned a Postgres alongside an error")
+	}
+}
+
+type recordingTB struct {
+	testing.TB
+	cleanups []func()
+	errors   []string
+	fatals   []string
+}
+
+func (r *recordingTB) Helper() {}
+
+func (r *recordingTB) Cleanup(f func()) { r.cleanups = append(r.cleanups, f) }
+
+func (r *recordingTB) Errorf(format string, args ...any) {
+	r.errors = append(r.errors, fmt.Sprintf(format, args...))
+}
+
+func (r *recordingTB) Fatalf(format string, args ...any) {
+	r.fatals = append(r.fatals, fmt.Sprintf(format, args...))
+	runtime.Goexit()
+}
+
+func closedPostgres(t *testing.T) *Postgres {
+	t.Helper()
+	base, err := url.Parse("postgres://postgres@127.0.0.1:1/postgres")
+	if err != nil {
+		t.Fatalf("parsing url: %v", err)
+	}
+	db, err := sql.Open("pgx", base.String())
+	if err != nil {
+		t.Fatalf("opening database: %v", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("closing database: %v", err)
+	}
+
+	return &Postgres{base: base, db: db}
+}
+
+func TestNewDatabase_ServerUnreachable_FailsTest(t *testing.T) {
+	t.Parallel()
+	pg := closedPostgres(t)
+	rec := &recordingTB{}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		pg.NewDatabase(rec)
+	}()
+	<-done
+
+	if len(rec.fatals) != 1 {
+		t.Fatalf("fatal calls = %v, want exactly one", rec.fatals)
 	}
 }
