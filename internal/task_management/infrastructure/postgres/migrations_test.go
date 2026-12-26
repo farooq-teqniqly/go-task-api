@@ -28,15 +28,22 @@ func TestMigrations_TasksTable_RejectsRowsThatBreakAConstraint(t *testing.T) {
 		{"owner with wrong prefix", goodID, "t", "open", "TASK-7K2QXM9PZT", goodTime},
 		{"unknown status", goodID, "t", "pending", goodOwner, goodTime},
 		{"empty title", goodID, "", "open", goodOwner, goodTime},
+		{"whitespace-only title", goodID, "   ", "open", goodOwner, goodTime},
+		{"title with leading space", goodID, " t", "open", goodOwner, goodTime},
+		{"title with trailing space", goodID, "t ", "open", goodOwner, goodTime},
+		{"title with control character", goodID, "a\x01b", "open", goodOwner, goodTime},
+		{"title with newline", goodID, "a\nb", "open", goodOwner, goodTime},
+		{"title with delete character", goodID, "a\x7fb", "open", goodOwner, goodTime},
+		{"title with C1 control character", goodID, "a\u0085b", "open", goodOwner, goodTime},
 		{"update before creation", goodID, "t", "open", goodOwner, "2026-12-07T08:59:59Z"},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			db := openDB(t)
+			pool := openPool(t)
 
-			_, err := db.ExecContext(context.Background(), insert, tc.id, tc.title, tc.status, tc.ownerID, tc.updatedAt)
+			_, err := pool.Exec(context.Background(), insert, tc.id, tc.title, tc.status, tc.ownerID, tc.updatedAt)
 
 			if err == nil {
 				t.Fatal("insert succeeded, want a constraint violation")
@@ -47,10 +54,10 @@ func TestMigrations_TasksTable_RejectsRowsThatBreakAConstraint(t *testing.T) {
 
 func TestMigrations_TasksTable_HasOwnerSeqIndex(t *testing.T) {
 	t.Parallel()
-	db := openDB(t)
+	pool := openPool(t)
 	var def string
 
-	err := db.QueryRowContext(context.Background(),
+	err := pool.QueryRow(context.Background(),
 		"SELECT indexdef FROM pg_indexes WHERE schemaname = 'task_management' AND tablename = 'tasks' AND indexname = 'tasks_owner_id_seq_idx'").
 		Scan(&def)
 

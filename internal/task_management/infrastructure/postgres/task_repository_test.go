@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/farooq-teqniqly/go-task-api/internal/shared_kernel/migrate"
 	"github.com/farooq-teqniqly/go-task-api/internal/task_management/domain"
 	"github.com/farooq-teqniqly/go-task-api/internal/task_management/infrastructure/postgres"
@@ -41,19 +43,19 @@ const (
 	ownerB = "USER-8M3RYN0QAV"
 )
 
-func openDB(t *testing.T) *sql.DB {
+func openPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	db, err := sql.Open("pgx", template.NewDatabase(t))
+	pool, err := pgxpool.New(context.Background(), template.NewDatabase(t))
 	if err != nil {
-		t.Fatalf("opening database: %v", err)
+		t.Fatalf("opening pool: %v", err)
 	}
-	t.Cleanup(func() { _ = db.Close() })
-	return db
+	t.Cleanup(pool.Close)
+	return pool
 }
 
 func newRepo(t *testing.T) *postgres.TaskRepository {
 	t.Helper()
-	return postgres.NewTaskRepository(openDB(t))
+	return postgres.NewTaskRepository(openPool(t))
 }
 
 func mustTitle(t *testing.T, s string) domain.Title {
