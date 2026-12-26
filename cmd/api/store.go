@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	neturl "net/url"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -21,8 +22,11 @@ const (
 	// databaseConnectWindow is how long startup keeps retrying the first connection, so the API
 	// can start alongside a database that is still coming up (compose, a kind pod).
 	databaseConnectWindow = 30 * time.Second
-	initialBackoff        = 250 * time.Millisecond
-	maxBackoff            = 5 * time.Second
+	// migrationTimeout bounds the migrations, which wait on a per-schema advisory lock that another
+	// instance may hold, so a stuck lock or stalled database ends startup with an error.
+	migrationTimeout = 2 * time.Minute
+	initialBackoff   = 250 * time.Millisecond
+	maxBackoff       = 5 * time.Second
 )
 
 // openTaskRepository returns the task repository to serve from and a function that releases it.
@@ -49,10 +53,9 @@ func openTaskRepository(ctx context.Context, getenv func(string) string, window 
 }
 
 func connectPool(ctx context.Context, url string, window time.Duration) (*pgxpool.Pool, error) {
-	// ParseConfig errors can quote the URL, so they are replaced with a message that cannot leak credentials.
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
-		return nil, errors.New("reading DATABASE_URL: not a valid PostgreSQL connection string")
+		return nil, invalidURLError(url)
 	}
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
@@ -69,9 +72,28 @@ func connectPool(ctx context.Context, url string, window time.Duration) (*pgxpoo
 	return pool, nil
 }
 
+// invalidURLError explains why url failed to parse without quoting any of it: parse errors echo
+// their input, and the URL carries the password.
+func invalidURLError(url string) error {
+	const prefix = "reading DATABASE_URL: "
+	u, err := neturl.Parse(url)
+	switch {
+	case err != nil:
+		return errors.New(prefix + "not a valid URL")
+	case u.Scheme != "postgres" && u.Scheme != "postgresql":
+		return errors.New(prefix + `the scheme must be "postgres" or "postgresql"`)
+	default:
+		return errors.New(prefix + "a host, port or query parameter is not valid")
+	}
+}
+
 func migratePool(ctx context.Context, pool *pgxpool.Pool) error {
 	db := stdlib.OpenDBFromPool(pool)
 	defer closeSQL(db)
+
+	ctx, cancel := context.WithTimeout(ctx, migrationTimeout)
+	defer cancel()
+	slog.Info("applying database migrations")
 
 	if err := migrate.Apply(ctx, db, postgres.Schema, postgres.Migrations()); err != nil {
 		return fmt.Errorf("running database migrations: %w", err)

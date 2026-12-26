@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -125,17 +126,36 @@ func TestOpenTaskRepository_DatabaseUnreachable_ReturnsErrorWithinWindow(t *test
 	}
 }
 
-func TestOpenTaskRepository_InvalidDatabaseURL_ReturnsErrorWithoutRetrying(t *testing.T) {
+func TestOpenTaskRepository_InvalidDatabaseURL_ReturnsHintWithoutRetryingOrLeakingURL(t *testing.T) {
 	t.Parallel()
-	started := time.Now()
 
-	_, _, err := openTaskRepository(context.Background(), envWith("://not a url"), time.Minute)
-
-	if err == nil {
-		t.Fatal("openTaskRepository() error = nil, want an error")
+	tests := []struct {
+		name string
+		url  string
+		want string
+	}{
+		{"not a URL", "://user:hunter2@host/db", "not a valid URL"},
+		{"wrong scheme", "mysql://user:hunter2@host/db", "scheme"},
+		{"bad parameter", "postgres://user:hunter2@host/db?sslmode=bogus", "host, port or query"},
 	}
-	if elapsed := time.Since(started); elapsed > 5*time.Second {
-		t.Errorf("took %s, want an immediate failure for a malformed URL", elapsed)
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			started := time.Now()
+
+			_, _, err := openTaskRepository(context.Background(), envWith(tt.url), time.Minute)
+
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("openTaskRepository() error = %v, want it to contain %q", err, tt.want)
+			}
+			if strings.Contains(err.Error(), "hunter2") {
+				t.Errorf("error = %q, want it not to quote the password", err)
+			}
+			if elapsed := time.Since(started); elapsed > 5*time.Second {
+				t.Errorf("took %s, want an immediate failure for a malformed URL", elapsed)
+			}
+		})
 	}
 }
 
@@ -209,5 +229,20 @@ func TestRetryWithBackoff_ParentCancelled_ReportsCancellationNotTimeout(t *testi
 
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("retryWithBackoff() error = %v, want it to wrap %v", err, context.Canceled)
+	}
+}
+
+// Not parallel: it sets environment variables, and serve replaces the default logger.
+func TestServe_InvalidDatabaseURL_ReturnsErrorBeforeListening(t *testing.T) {
+	logger := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(logger) })
+	t.Setenv("DATABASE_URL", "mysql://user:secret@host/db")
+	// An unusable port, so a serve that listened first would fail with a different error.
+	t.Setenv("PORT", "not-a-port")
+
+	err := serve()
+
+	if err == nil || !strings.Contains(err.Error(), "DATABASE_URL") {
+		t.Errorf("serve() error = %v, want one about DATABASE_URL", err)
 	}
 }

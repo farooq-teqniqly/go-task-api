@@ -62,7 +62,7 @@ func postTask(t *testing.T, baseURL, title string) (*http.Response, []byte) {
 
 func TestNewHandler_WiredGraph_CreatesThenReadsTask(t *testing.T) {
 	t.Parallel()
-	h := memoryHandler(t)
+	h := handlerOverPostgres(t, pg.NewDatabase(t))
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 
