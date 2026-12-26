@@ -551,5 +551,8 @@ Cause: the working copy has CRLF endings, while [`.gitattributes`](../.gitattrib
 It happens when an editor or `core.autocrlf=true` writes CRLF on Windows.
 
 Fix: [`.editorconfig`](../.editorconfig) sets `end_of_line = lf`, which most editors honor.
-Set `git config core.autocrlf input` so Git never converts on checkout, then rewrite the
-existing files once with `git add --renormalize .` and, if it shows changes, commit them.
+Set `git config core.autocrlf input` so Git never converts on checkout. Then fix files that
+are already CRLF in the working tree; `git add --renormalize .` does not do that, it only
+normalizes what is staged. With a clean working tree (commit or stash first), run
+`git rm --cached -r . && git reset --hard` to recheck every file out with LF, or make a fresh
+clone. `git ls-files --eol` lists any file whose working copy is still `w/crlf`.

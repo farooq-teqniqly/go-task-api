@@ -26,13 +26,15 @@ gh api --paginate "repos/{owner}/{repo}/pulls/$pr/comments" |
 
 echo
 echo "## Review summary comments (Qodo, SonarCloud, GitGuardian)"
+sha="$(gh api "repos/{owner}/{repo}/pulls/$pr" --jq .head.sha)"
+head_date="$(gh api "repos/{owner}/{repo}/commits/$sha" --jq .commit.committer.date)"
 gh api --paginate "repos/{owner}/{repo}/issues/$pr/comments" |
   jq -s 'add // [] | .[] | select(.user.type == "Bot" and (.user.login | test("qodo|sonar|gitguardian"; "i")))' |
-  jq -r '"\n--- \(.user.login)\n\(.body)"' |
+  jq -r --arg head "$head_date" '"\n--- \(.user.login) \(.updated_at) \(if .updated_at < $head then "STALE: before the head commit" else "current" end)\n\(.body)"' |
   strip_html
 
 echo
-echo "## Checks on the head commit"
-sha="$(gh api "repos/{owner}/{repo}/pulls/$pr" --jq .head.sha)"
+echo "## Checks on the head commit ($sha, committed $head_date)"
 gh api --paginate "repos/{owner}/{repo}/commits/$sha/check-runs" --jq '.check_runs[] | [.name, .status, (.conclusion // "-")] | @tsv'
-gh api "repos/{owner}/{repo}/commits/$sha/status" --jq '.statuses[] | [.context, .state, "-"] | @tsv'
+gh api --paginate "repos/{owner}/{repo}/commits/$sha/statuses" |
+  jq -rs 'add // [] | group_by(.context) | map(max_by(.updated_at)) | .[] | [.context, .state, "-"] | @tsv'
