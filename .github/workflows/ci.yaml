@@ -383,9 +383,8 @@ jobs:
       # env list, so an unresolved one reaches the API as literal text.
       - name: Check DATABASE_URL variables are defined first
         run: |
-          kubectl create --dry-run=client --validate=false --output json --filename rendered.yaml |
-            jq --slurp '[.[] | select(.kind == "Deployment" and .metadata.name == "go-task-api")
-              | .spec.template.spec.containers[] | select(.name == "go-task-api") | .env] | add // empty' > env.json
+          yq --output-format json 'select(.kind == "Deployment" and .metadata.name == "go-task-api")
+            | .spec.template.spec.containers[] | select(.name == "go-task-api") | .env' rendered.yaml > env.json
           [ -s env.json ] || { echo "The go-task-api container has no env in rendered.yaml." >&2; exit 1; }
           problems=$(jq --raw-output '
             (map(.name) | index("DATABASE_URL")) as $i
