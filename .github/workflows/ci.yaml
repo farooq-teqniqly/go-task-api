@@ -297,3 +297,103 @@ jobs:
 
       - name: Lint git hooks
         run: shellcheck .githooks/*
+
+  # Always runs, like workflow-lint: markdown and manifests are cheap to check.
+  docs-lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+
+    env:
+      MARKDOWNLINT_CLI2_VERSION: "0.25.0"
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+
+      # Rules and globs are in .markdownlint-cli2.yaml. MD051 checks link fragments, so a
+      # renamed heading that breaks an anchor fails here.
+      - name: Install markdownlint-cli2
+        run: npm install --global --ignore-scripts "markdownlint-cli2@${MARKDOWNLINT_CLI2_VERSION}"
+
+      - name: Lint Markdown
+        run: markdownlint-cli2
+
+      - name: Check docs for phrases known to be stale
+        run: |
+          status=0
+          while IFS= read -r pattern; do
+            case "$pattern" in ''|'#'*) continue ;; *) ;; esac
+            if grep -rnE --include='*.md' --exclude-dir=adr --exclude-dir=research \
+                -e "$pattern" README.md CLAUDE*.md docs; then
+              echo "::error::Docs still say '${pattern}'; see .github/stale-doc-strings.txt." >&2
+              status=1
+            fi
+          done < .github/stale-doc-strings.txt
+          exit "$status"
+
+  manifests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+
+    env:
+      # kubeconform has no first-party action, so it is pinned by version and checksum, like
+      # actionlint above. Bump both together; the hash is from the release's CHECKSUMS file.
+      KUBECONFORM_VERSION: "0.8.0"
+      KUBECONFORM_SHA256: "9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883"
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install kubeconform
+        run: |
+          url="https://github.com/yannh/kubeconform/releases/download/v${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz"
+          curl --silent --show-error --location --fail --max-time 120 \
+            --proto '=https' --proto-redir '=https' --tlsv1.2 \
+            --output kubeconform.tar.gz "$url"
+          echo "${KUBECONFORM_SHA256}  kubeconform.tar.gz" | sha256sum --check --strict
+          tar -xzf kubeconform.tar.gz kubeconform
+          sudo mv kubeconform /usr/local/bin/
+
+      # The base reads postgres.env, which is gitignored, so build it from the example. This
+      # exercises the Secret generator and every reference to the generated Secret. Schemas come
+      # from the Kubernetes version of the kind nodes in deploy/kind/cluster.yaml.
+      - name: Build and validate the kustomize base
+        run: |
+          cp deploy/k8s/base/postgres.env.example deploy/k8s/base/postgres.env
+          kubectl kustomize deploy/k8s/base > rendered.yaml
+          version=$(grep -oE 'kindest/node:v[0-9]+\.[0-9]+\.[0-9]+' deploy/kind/cluster.yaml | head -n 1 | sed 's/.*:v//')
+          [ -n "$version" ] || { echo "No kindest/node version in deploy/kind/cluster.yaml." >&2; exit 1; }
+          kubeconform -strict -summary -kubernetes-version "$version" rendered.yaml
+
+      # Kubernetes expands $(NAME) only from variables defined earlier in the same container's
+      # env list, so an unresolved one reaches the API as literal text.
+      - name: Check DATABASE_URL variables are defined first
+        run: |
+          yq --output-format json 'select(.kind == "Deployment" and .metadata.name == "go-task-api")
+            | .spec.template.spec.containers[] | select(.name == "go-task-api") | .env' rendered.yaml > env.json
+          [ -s env.json ] || { echo "The go-task-api container has no env in rendered.yaml." >&2; exit 1; }
+          problems=$(jq --raw-output '
+            (map(.name) | index("DATABASE_URL")) as $i
+            | if $i == null then "DATABASE_URL is not set"
+              else ([.[$i].value | scan("\\$\\(([A-Z_]+)\\)") | .[0]]) as $refs
+                | (.[:$i] | map(.name)) as $before
+                | ($refs - $before)[] | "not defined before DATABASE_URL: \(.)"
+              end' env.json)
+          if [ -n "$problems" ]; then
+            echo "$problems" >&2
+            exit 1
+          fi

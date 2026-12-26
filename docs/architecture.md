@@ -33,7 +33,7 @@ from domain-driven design. Inside each context the code follows a **layered,
 ports-and-adapters** style: the domain sits at the center and defines the interfaces it
 needs, and infrastructure adapts HTTP and storage to it.
 
-```
+```text
 cmd/api/main.go                      composition root: wires concrete types, owns the process
 internal/
   task_management/                   bounded context
@@ -52,7 +52,7 @@ internal/
 
 Dependencies point inward:
 
-```
+```text
 main ──> http adapter ──> domain <── postgres adapter
   └──────────────────────────────────────┘
 ```
