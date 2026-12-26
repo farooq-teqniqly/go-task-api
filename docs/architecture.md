@@ -40,6 +40,7 @@ internal/
     domain/                          entities, value objects, repository interface (port)
     infrastructure/http/             HTTP adapter: handlers, DTOs, problem responses
     infrastructure/in_memory/        storage adapter: implements the repository port
+    infrastructure/postgres/         storage adapter: Postgres repository and the context's migrations, not yet wired in
   user_management/                   bounded context (placeholder files only today)
   shared_kernel/domainid/            technical building block every context may import
   shared_kernel/requestid/           request id middleware and log handler, also shared
@@ -68,6 +69,9 @@ main ──> http adapter ──> domain <── in_memory adapter
 - **Storage adapter** --
   [`in_memory.TaskRepository`](../internal/task_management/infrastructure/in_memory/task_repository.go)
   is a real implementation of the port, not a test fake.
+  [`postgres.TaskRepository`](../internal/task_management/infrastructure/postgres/task_repository.go)
+  is the second implementation, not yet wired into `main.go`; see
+  [ADR 0001](adr/0001-postgres-is-the-only-store.md).
 - **Composition root** -- [`cmd/api/main.go`](../cmd/api/main.go) is the only place that
   knows which adapter fills which port.
 

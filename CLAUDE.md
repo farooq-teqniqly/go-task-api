@@ -19,6 +19,8 @@ Bounded contexts live under `internal/<context>/`, each split into layers:
   `infrastructure/`, no HTTP, no storage types.
 - `infrastructure/http/` -- handlers and request/response DTOs.
 - `infrastructure/in_memory/` -- repository implementations.
+- `infrastructure/postgres/` -- the Postgres repository and the context's embedded SQL migrations;
+  not wired into `cmd/api/main.go` yet.
 - `cmd/api/main.go` -- the composition root; the only place that wires concrete types.
 
 Contexts today: `task_management`, `user_management`. A context must not import another

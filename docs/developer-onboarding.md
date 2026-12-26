@@ -65,6 +65,7 @@ internal/<context>/
   domain/                        entities, value objects, repository interfaces
   infrastructure/http/           handlers and request/response DTOs
   infrastructure/in_memory/      repository implementations
+  infrastructure/postgres/       Postgres repository and the context's SQL migrations
 internal/openapi/                hand-written OpenAPI description of the HTTP API, and serving it
 internal/archtest/               tests that enforce the architecture's import rules
 internal/testsupport/            starts the real Postgres container tests use; never imported by production code
