@@ -20,8 +20,7 @@ farooq-teqniqly/trainfree. Project-specific rules belong in the repo's `CLAUDE.m
 - **`go vet` must pass.** The pre-commit hook vets the package of every staged `.go` file;
   the pre-push hook builds and tests the whole module.
 - Tests use the standard `testing` package. Integration tests exercise the real store,
-  never a fake with different semantics than the thing it stands in for. (Stubs such as
-  an in-memory repository are acceptable only where no real store exists yet.)
+  never a fake with different semantics than the thing it stands in for. 
 - Line endings: LF everywhere, governed by `.gitattributes`.
 
 ## Git hooks

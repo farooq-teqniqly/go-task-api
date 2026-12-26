@@ -20,7 +20,7 @@ Bounded contexts live under `internal/<context>/`, each split into layers:
 - `infrastructure/http/` -- handlers and request/response DTOs.
 - `infrastructure/in_memory/` -- in-memory stubs (only `user_management` has one today).
 - `infrastructure/postgres/` -- the Postgres repository and the context's embedded SQL migrations;
-  `cmd/api/main.go` wires it when `DATABASE_URL` is set (see
+  `cmd/api/main.go` wires it, and `DATABASE_URL` is required (see
   [Using Postgres](docs/developer-onboarding.md#using-postgres)).
 - `cmd/api/main.go` -- the composition root; the only place that wires concrete types.
 
@@ -74,8 +74,8 @@ domain concepts. Keep it small: a type that belongs to one context lives in that
 
 - Module path: `github.com/farooq-teqniqly/go-task-api`.
 - Postgres is the only store for `task_management`: `DATABASE_URL` is required and startup fails without it.
-  Repository interfaces in `domain/` are the seam for a
-  real store later. Do not leak storage types through them.
+  Repository interfaces in `domain/` are the seam
+  to it. Do not leak storage types through them.
 - Hooks live in `.githooks/` and are activated with `git config core.hooksPath .githooks`.
   Run that once per clone.
 - [`internal/openapi/openapi.yaml`](internal/openapi/openapi.yaml) is the hand-written

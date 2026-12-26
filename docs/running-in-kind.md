@@ -114,8 +114,8 @@ The environment also sets `hostHeader: localhost`, which
 [`collection.bru`](../bruno/collection.bru) sends as the `Host` header so the API's Host check
 passes.
 
-Run one replica, the default. Storage is in memory, so each pod has its own tasks, and they are
-lost when the pod restarts.
+Run one replica, the default. The manifests do not set `DATABASE_URL` yet, so the API exits at
+startup in the cluster until [issue #54](https://github.com/farooq-teqniqly/go-task-api/issues/54) adds Postgres.
 
 ## Run your own code
 

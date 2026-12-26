@@ -105,7 +105,7 @@ deliberately does not, and where the choice shows up.
 |----------------|--------|
 | **Scalability, elasticity** | State is in a shared Postgres, so nothing in the code prevents more than one instance; the deployment runs one replica for now. |
 | **Availability, recoverability, fault tolerance** | Postgres keeps state across restarts. Backups, replication, and failover are out of scope. |
-| **Performance** | No targets. Lookups are by map index, and listing is a linear scan per owner. |
+| **Performance** | No targets. |
 | **Concurrency control across requests** | `Save` is last-write-wins with no version check. The conditions for adding optimistic concurrency are recorded in [issue #8](https://github.com/farooq-teqniqly/go-task-api/issues/8). |
 
 ## Decisions

@@ -175,8 +175,11 @@ The [`Dockerfile`](../Dockerfile) builds a static binary into a distroless, non-
 
 ```sh
 podman build -t go-task-api .
-podman run --rm -p 127.0.0.1:8080:8080 go-task-api
+podman run --rm -p 127.0.0.1:8080:8080 -e DATABASE_URL=... go-task-api
 ```
+
+The image exits at startup without `DATABASE_URL`. The [compose `api` profile](#using-postgres) sets it
+for you.
 
 The image sets `BIND_HOST=0.0.0.0`, because a published port cannot reach a loopback
 listener inside the container. It also sets `REQUIRE_LOOPBACK_HOST=true`, which keeps the
