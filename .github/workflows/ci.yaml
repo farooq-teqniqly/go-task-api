@@ -378,6 +378,9 @@ jobs:
           version=$(grep -oE 'kindest/node:v[0-9]+\.[0-9]+\.[0-9]+' deploy/kind/cluster.yaml | head -n 1 | sed 's/.*:v//')
           [ -n "$version" ] || { echo "No kindest/node version in deploy/kind/cluster.yaml." >&2; exit 1; }
           kubeconform -strict -summary -kubernetes-version "$version" rendered.yaml
+          cp deploy/k8s/tools/pgadmin.env.example deploy/k8s/tools/pgadmin.env
+          kubectl kustomize deploy/k8s/tools > tools.yaml
+          kubeconform -strict -summary -kubernetes-version "$version" tools.yaml
 
       # Kubernetes expands $(NAME) only from variables defined earlier in the same container's
       # env list, so an unresolved one reaches the API as literal text.

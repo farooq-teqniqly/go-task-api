@@ -1,0 +1,12 @@
+# Optional developer tools, the counterpart of the compose `tools` profile. Apply after the base,
+# which provides Postgres and the postgres-credentials Secret. See docs/running-in-kind.md.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - pgadmin.yaml
+# pgadmin.env is gitignored; copy pgadmin.env.example to create it. The generated name keeps its
+# hash suffix, so applying a changed login replaces the pod.
+secretGenerator:
+  - name: pgadmin-credentials
+    envs:
+      - pgadmin.env
