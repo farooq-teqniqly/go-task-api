@@ -170,10 +170,17 @@ are no defaults, so the database will not start without a password. The database
 `POSTGRES_PORT` if 5432 is taken), and data lives in the `pgdata` named volume, so it survives
 `podman compose down`; add `-v` to wipe it. The credentials are applied only when the volume is first created, so after
 changing them in `.env`, run `down -v` first. The `api` profile also builds the
-[container image](#in-a-container) and runs it against that database once it is healthy:
+[container image](#in-a-container) and runs it against that database once it is healthy, with
+`LOG_LEVEL=debug`:
 
 ```sh
 podman compose --profile api up -d --build
+```
+
+To run Postgres, the API image, and pgAdmin together, pass both profiles:
+
+```sh
+podman compose --profile api --profile tools up -d --build
 ```
 
 #### pgAdmin
