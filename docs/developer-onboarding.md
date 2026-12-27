@@ -64,7 +64,7 @@ it, none of the checks below run locally.
 .github/workflows/               GitHub Actions CI
 bruno/                           Bruno collection: end-to-end tests against a running API
 cmd/api/                         composition root; the only place concrete types are wired
-compose.yaml                     dev Postgres, and the API image under the `api` profile
+compose.yaml                     dev Postgres, plus the API image (`api` profile) and pgAdmin (`tools` profile)
 deploy/                          kind cluster config and Kubernetes manifests, API and Postgres (see running-in-kind.md)
 internal/<context>/
   domain/                        entities, value objects, repository interfaces
@@ -175,6 +175,23 @@ changing them in `.env`, run `down -v` first. The `api` profile also builds the
 ```sh
 podman compose --profile api up -d --build
 ```
+
+#### pgAdmin
+
+The `tools` profile adds [pgAdmin](https://www.pgadmin.org/) for browsing the dev database. It is
+off by default, so plain `compose up` and CI's `e2e` job are unaffected:
+
+```sh
+podman compose --profile tools up -d
+```
+
+Open `http://127.0.0.1:5050` (`PGADMIN_PORT` overrides it). There is no login screen: pgAdmin runs in
+desktop mode, because server mode ignores the password file that lets the pre-registered `go-task-api`
+server open without a prompt. That is acceptable only because the port is loopback only and pgAdmin accepts only the `127.0.0.1` and `localhost` host names (`PGADMIN_CONFIG_ALLOWED_HOSTS`), which blocks a DNS-rebinding site from reaching it. The
+server entry and its password file are generated at container start from your `POSTGRES_*`
+values (see [`compose.yaml`](../compose.yaml)); pgAdmin imports the entry only when its `pgadmin`
+volume is first created, so after changing the credentials run `down -v` first. Your tables are
+under `tasks` > `Schemas` > `task_management`.
 
 ### In a container
 
