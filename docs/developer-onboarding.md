@@ -65,7 +65,7 @@ it, none of the checks below run locally.
 bruno/                           Bruno collection: end-to-end tests against a running API
 cmd/api/                         composition root; the only place concrete types are wired
 compose.yaml                     dev Postgres, plus the API image (`api` profile) and pgAdmin (`tools` profile)
-deploy/                          kind cluster config and Kubernetes manifests, API and Postgres (see running-in-kind.md)
+deploy/                          kind cluster config and Kubernetes manifests: API, Postgres, optional pgAdmin (see running-in-kind.md)
 internal/<context>/
   domain/                        entities, value objects, repository interfaces
   infrastructure/http/           handlers and request/response DTOs
@@ -399,7 +399,7 @@ instead.
 | `workflow-lint` | `actionlint` on the workflows and `shellcheck` on `.githooks/` |
 | `docs-lint` | `markdownlint-cli2` (rules in `.markdownlint-cli2.yaml`, including link fragments), and a check that no doc still says a phrase listed in `.github/stale-doc-strings.txt` |
 | `PR description` (its own workflow, so editing the description re-runs it) | Rejects a pull request description that carries a default tool attribution |
-| `manifests` | Renders `deploy/k8s/base` with `kubectl kustomize` (from `postgres.env.example`), validates it with `kubeconform` against the Kubernetes version of the kind nodes in `deploy/kind/cluster.yaml`, and checks that `DATABASE_URL` only expands variables defined before it |
+| `manifests` | Renders `deploy/k8s/base` with `kubectl kustomize` (from `postgres.env.example`), validates it with `kubeconform` against the Kubernetes version of the kind nodes in `deploy/kind/cluster.yaml`, and checks that `DATABASE_URL` only expands variables defined before it; also renders and validates `deploy/k8s/tools` |
 
 Notes:
 
