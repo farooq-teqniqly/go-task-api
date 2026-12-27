@@ -75,8 +75,9 @@ bash deploy/k8s/env.sh
 ```
 
 [`env.sh`](../deploy/k8s/env.sh) writes `postgres.env` and the pgAdmin add-on's `pgadmin.env`
-from your `.env`, taking any value it does not set from `.env.example`, and overwrites existing
-files. On a database that already exists, new credentials also need
+from your exported variables and `.env`, taking any value they do not set from `.env.example`,
+and overwrites existing files. It does not write `pgadmin.env` while the pgAdmin password is
+the placeholder. On a database that already exists, new credentials also need
 [Changing the password](#changing-the-password). To set values by hand instead:
 
 ```sh
@@ -179,6 +180,8 @@ itself stays inside the cluster. Deploy the base first, then from the repo root:
 
 ```sh
 bash deploy/k8s/env.sh   # login from .env; see "Create the database Secret"
+# if you wrote postgres.env by hand, do not run env.sh, which overwrites it; instead copy
+# deploy/k8s/tools/pgadmin.env.example to pgadmin.env and set your own email and password
 kubectl apply -k deploy/k8s/tools
 kubectl rollout status deployment/pgadmin
 kubectl get service pgadmin
@@ -187,6 +190,8 @@ kubectl get service pgadmin
 Open `http://<EXTERNAL-IP>:5050` and log in with the values from `pgadmin.env`. The
 `go-task-api` server is already registered; enter the database password from
 `deploy/k8s/base/postgres.env` when you connect.
+
+After changing `pgadmin.env`, run `kubectl apply -k deploy/k8s/tools` again; it replaces the pod.
 
 The connection is plain HTTP, so do not publish the address to a network. pgAdmin has no
 volume, so its saved settings are lost when the pod restarts. Remove it with
