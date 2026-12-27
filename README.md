@@ -16,6 +16,12 @@ cp .env.example .env
 podman compose up -d
 ```
 
+To run everything (Postgres, the API image, and pgAdmin) in one command:
+
+```sh
+podman compose --profile api --profile tools up -d --build
+```
+
 `docker compose` also works. Add `--profile api` to run the API image against it as well, or `--profile tools` for pgAdmin. Details:
 [Using Postgres](docs/developer-onboarding.md#using-postgres).
 

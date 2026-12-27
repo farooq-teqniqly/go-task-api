@@ -3,6 +3,8 @@
 #   podman compose up -d                  Postgres only; run the API from source
 #   podman compose --profile api up -d    Postgres and the API image
 #   podman compose --profile tools up -d  Postgres and pgAdmin (http://127.0.0.1:5050)
+#   podman compose --profile api --profile tools up -d --build
+#                                         Everything; --build picks up source changes in the API
 #
 # Credentials come from the environment or a .env file (see .env.example); there are no
 # defaults, so the database never starts with a known password.
@@ -37,6 +39,7 @@ services:
       db:
         condition: service_healthy
     environment:
+      LOG_LEVEL: debug
       DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}?sslmode=disable
     # Loopback only, because the API has no authentication.
     ports:
