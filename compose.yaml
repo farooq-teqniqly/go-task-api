@@ -2,6 +2,7 @@
 #
 #   podman compose up -d                  Postgres only; run the API from source
 #   podman compose --profile api up -d    Postgres and the API image
+#   podman compose --profile tools up -d  Postgres and pgAdmin (http://127.0.0.1:5050)
 #
 # Credentials come from the environment or a .env file (see .env.example); there are no
 # defaults, so the database never starts with a known password.
@@ -41,5 +42,39 @@ services:
     ports:
       - "127.0.0.1:8080:8080"
 
+  pgadmin:
+    profiles: ["tools"]
+    image: docker.io/dpage/pgadmin4:9.20.0
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_DEFAULT_EMAIL:?set PGADMIN_DEFAULT_EMAIL, see .env.example}
+      PGADMIN_DEFAULT_PASSWORD:
+      PGADMIN_SERVER_JSON_FILE: /tmp/servers.json
+      PGADMIN_CONFIG_SERVER_MODE: "False"
+      PGADMIN_CONFIG_MASTER_PASSWORD_REQUIRED: "False"
+      PGADMIN_CONFIG_ALLOWED_HOSTS: "['127.0.0.1', 'localhost']"
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER, see .env.example}
+      POSTGRES_PASSWORD:
+      POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB, see .env.example}
+    # JSON cannot read the environment, so the registration file is generated from the same
+    # POSTGRES_* values as the db service. pgAdmin imports it only when its volume is first
+    # created. The pgpass file supplies the password so the server opens without a prompt.
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        python3 -c 'import json,os;e=os.environ;print(json.dumps({"Servers":{"1":{"Name":"go-task-api","Group":"Servers","Host":"db","Port":5432,"MaintenanceDB":e["POSTGRES_DB"],"Username":e["POSTGRES_USER"],"SSLMode":"disable","PassFile":"/tmp/pgpass"}}}))' > /tmp/servers.json
+        printf 'db:5432:*:%s:%s\n' "$$POSTGRES_USER" "$$POSTGRES_PASSWORD" > /tmp/pgpass
+        chmod 600 /tmp/pgpass
+        exec /entrypoint.sh
+    # Desktop mode (no login screen), because server mode ignores the pgpass file. Safe only
+    # because the port is loopback only.
+    ports:
+      - "127.0.0.1:${PGADMIN_PORT:-5050}:80"
+    volumes:
+      - pgadmin:/var/lib/pgadmin
+
 volumes:
   pgdata:
+  pgadmin:

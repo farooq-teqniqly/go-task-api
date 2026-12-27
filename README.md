@@ -16,7 +16,7 @@ cp .env.example .env
 podman compose up -d
 ```
 
-`docker compose` also works. Add `--profile api` to run the API image against it as well. Details:
+`docker compose` also works. Add `--profile api` to run the API image against it as well, or `--profile tools` for pgAdmin. Details:
 [Using Postgres](docs/developer-onboarding.md#using-postgres).
 
 ## Running the tests
