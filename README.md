@@ -9,7 +9,8 @@ prerequisites, setup, project layout, git hooks, and commit conventions.
 
 ## Running locally
 
-One command starts a Postgres for development; copy `.env.example` to `.env` first.
+One command starts Postgres and [Keycloak](docs/keycloak.md) for development; copy `.env.example`
+to `.env` first.
 
 ```sh
 cp .env.example .env
@@ -28,7 +29,7 @@ podman compose --profile api --profile tools up -d --build
 ## Running the tests
 
 `go test ./...` and the `pre-push` hook need a container runtime (Podman or Docker), because the tests
-start a real Postgres. See
+start a real Postgres and Keycloak. See
 [Container runtime for tests](docs/developer-onboarding.md#container-runtime-for-tests).
 
 ## Continuous integration

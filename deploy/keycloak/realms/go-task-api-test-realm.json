@@ -1,0 +1,111 @@
+{
+  "enabled": true,
+  "sslRequired": "external",
+  "registrationAllowed": false,
+  "resetPasswordAllowed": false,
+  "accessTokenLifespan": 300,
+  "roles": {
+    "realm": [
+      {
+        "name": "administrator",
+        "description": "May act on any user's tasks."
+      },
+      {
+        "name": "subscriber",
+        "description": "May act only on their own tasks."
+      }
+    ]
+  },
+  "realm": "go-task-api-test",
+  "clients": [
+    {
+      "clientId": "test-admin",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "${TEST_CLIENT_SECRET}",
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "protocolMappers": [
+        {
+          "name": "api-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "go-task-api",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "test-subscriber-a",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "${TEST_CLIENT_SECRET}",
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "protocolMappers": [
+        {
+          "name": "api-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "go-task-api",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "test-subscriber-b",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "${TEST_CLIENT_SECRET}",
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "protocolMappers": [
+        {
+          "name": "api-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "go-task-api",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "service-account-test-admin",
+      "enabled": true,
+      "serviceAccountClientId": "test-admin",
+      "realmRoles": [
+        "administrator"
+      ]
+    },
+    {
+      "username": "service-account-test-subscriber-a",
+      "enabled": true,
+      "serviceAccountClientId": "test-subscriber-a",
+      "realmRoles": [
+        "subscriber"
+      ]
+    },
+    {
+      "username": "service-account-test-subscriber-b",
+      "enabled": true,
+      "serviceAccountClientId": "test-subscriber-b",
+      "realmRoles": [
+        "subscriber"
+      ]
+    }
+  ]
+}

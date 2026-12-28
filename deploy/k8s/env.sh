@@ -52,6 +52,17 @@ write() {
 
 write "$root/deploy/k8s/base/postgres.env" POSTGRES_USER POSTGRES_PASSWORD POSTGRES_DB
 
+# Any pod in the cluster can reach Keycloak, whose admin and test client can issue tokens, so
+# the committed placeholders are refused.
+keycloak_admin=$(resolve KEYCLOAK_ADMIN_PASSWORD)
+keycloak_test=$(resolve KEYCLOAK_TEST_CLIENT_SECRET)
+if [[ $keycloak_admin == change-me || $keycloak_test == change-me ]]; then
+  echo "skipped deploy/keycloak/keycloak.env: set KEYCLOAK_ADMIN_PASSWORD and KEYCLOAK_TEST_CLIENT_SECRET in .env first." >&2
+else
+  write "$root/deploy/keycloak/keycloak.env" \
+    KEYCLOAK_ADMIN_PASSWORD GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET KEYCLOAK_TEST_CLIENT_SECRET
+fi
+
 # pgAdmin's login is reachable through a load balancer, so the committed placeholder is refused.
 pgadmin_password=$(resolve PGADMIN_DEFAULT_PASSWORD)
 if [[ $pgadmin_password == change-me ]]; then

@@ -32,7 +32,7 @@ commits.
 - **[Bruno](https://www.usebruno.com/)**, the app or the CLI, only to run the
   [end-to-end tests](#end-to-end-tests-with-bruno).
 - **[Podman](https://podman.io/)** (or another Docker-compatible runtime). `go test ./...` needs one, because
-  tests start a real Postgres; see [Container runtime for tests](#container-runtime-for-tests). It also runs
+  tests start a real Postgres and Keycloak; see [Container runtime for tests](#container-runtime-for-tests). It also runs
   the API [in a container](#in-a-container).
 - **[kind](https://kind.sigs.k8s.io/) and kubectl**, only to run the API
   [in Kubernetes](running-in-kind.md).
@@ -64,19 +64,21 @@ it, none of the checks below run locally.
 .github/workflows/               GitHub Actions CI
 bruno/                           Bruno collection: end-to-end tests against a running API
 cmd/api/                         composition root; the only place concrete types are wired
-compose.yaml                     dev Postgres, plus the API image (`api` profile) and pgAdmin (`tools` profile)
+compose.yaml                     dev Postgres and Keycloak, plus the API image (`api` profile) and pgAdmin (`tools` profile)
 docs/adr/                        decision records
 docs/specs/                      designs agreed before implementation
 GLOSSARY-MAP.md                  domain terms: points to each context's GLOSSARY.md
 deploy/                          kind cluster config and Kubernetes manifests: API, Postgres, optional pgAdmin (see running-in-kind.md)
+deploy/keycloak/                 Keycloak realm files and kind manifests (see keycloak.md)
 internal/<context>/
   domain/                        entities, value objects, repository interfaces
   infrastructure/http/           handlers and request/response DTOs
   infrastructure/in_memory/      in-memory stubs (only user_management has one)
   infrastructure/postgres/       Postgres repository and the context's SQL migrations
 internal/openapi/                hand-written OpenAPI description of the HTTP API, and serving it
-internal/archtest/               tests that enforce import rules and the Postgres image pin
-internal/testsupport/            starts the real Postgres container tests use; never imported by production code
+internal/archtest/               tests that enforce import rules and the image pins
+internal/testsupport/            starts the real Postgres and Keycloak containers tests use; never imported by production code
+internal/keycloaktest/           tests of the realm files against a real Keycloak
 internal/shared_kernel/          technical building blocks shared by all contexts
   domainid/                      PREFIX-BODY Crockford base32 ids, e.g. TASK-7K2QXM9PZT
   requestid/                     X-Request-ID middleware, context accessors, slog handler
@@ -272,7 +274,8 @@ Tests that need a database call [`internal/testsupport`](../internal/testsupport
 Postgres container per test binary (via [testcontainers-go](https://golang.testcontainers.org/)) and gives
 each test its own empty database, or a clone of a template database you prepared once (for example by running
 migrations; see `Postgres.NewTemplate`). See [ADR 0002](adr/0002-real-postgres-in-tests.md). With no reachable
-container runtime the tests fail with a message; they are never skipped.
+container runtime the tests fail with a message; they are never skipped. The tests in
+[`internal/keycloaktest`](../internal/keycloaktest/) start a Keycloak container the same way.
 
 On Windows with Podman, start the machine (`podman machine start`) and set one variable before `go test`:
 

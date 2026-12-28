@@ -1,0 +1,18 @@
+# Keycloak for the kind cluster; deploy/k8s/base includes it. It lives outside that directory so
+# that compose, tests and kind read the same realm files.
+# keycloak.env is gitignored; copy keycloak.env.example to create it.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - keycloak.yaml
+configMapGenerator:
+  - name: keycloak-realms
+    files:
+      - realms/go-task-api-realm.json
+      - realms/go-task-api-test-realm.json
+secretGenerator:
+  - name: keycloak-credentials
+    envs:
+      - keycloak.env
+    options:
+      disableNameSuffixHash: true

@@ -1,8 +1,8 @@
 # Local development database, plus the API under the `api` profile.
 #
-#   podman compose up -d                  Postgres only; run the API from source
-#   podman compose --profile api up -d    Postgres and the API image
-#   podman compose --profile tools up -d  Postgres and pgAdmin (http://127.0.0.1:5050)
+#   podman compose up -d                  Postgres and Keycloak; run the API from source
+#   podman compose --profile api up -d    Also the API image
+#   podman compose --profile tools up -d  Also pgAdmin (http://127.0.0.1:5050)
 #   podman compose --profile api --profile tools up -d --build
 #                                         Everything; --build picks up source changes in the API
 #
@@ -12,7 +12,7 @@ name: go-task-api
 
 services:
   db:
-    image: docker.io/library/postgres:17.6-alpine
+    image: &postgres-image docker.io/library/postgres:17.6-alpine
     # User and database name are required here. The password is passed through by name from the
     # environment or .env, and the image refuses to start without one.
     environment:
@@ -31,6 +31,50 @@ services:
       interval: 2s
       timeout: 3s
       retries: 30
+
+  # Creates Keycloak's database on the shared Postgres. A script in the Postgres image's
+  # init directory would not run on a volume that already exists, so this runs on every start
+  # and then exits. It is not a second database server.
+  keycloak-db-init:
+    image: *postgres-image
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGHOST: db
+      PGUSER: ${POSTGRES_USER:?set POSTGRES_USER, see .env.example}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD, see .env.example}
+      PGDATABASE: ${POSTGRES_DB:?set POSTGRES_DB, see .env.example}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - psql -tAc "SELECT 1 FROM pg_database WHERE datname = 'keycloak'" | grep -q 1 || createdb keycloak
+
+  # Development mode: plain HTTP, published on loopback only. See docs/keycloak.md.
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.4
+    command: ["start-dev", "--import-realm"]
+    depends_on:
+      keycloak-db-init:
+        condition: service_completed_successfully
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://db:5432/keycloak
+      KC_DB_USERNAME: ${POSTGRES_USER}
+      KC_DB_PASSWORD: ${POSTGRES_PASSWORD}
+      # The issuer in tokens is this URL wherever a request comes from; other containers
+      # still reach Keycloak as http://keycloak:8080.
+      KC_HOSTNAME: http://localhost:${KEYCLOAK_PORT:-8081}
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?set KEYCLOAK_ADMIN_PASSWORD, see .env.example}
+      # Read by the realm files when a realm is first imported.
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-unset}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-unset}
+      TEST_CLIENT_SECRET: ${KEYCLOAK_TEST_CLIENT_SECRET:?set KEYCLOAK_TEST_CLIENT_SECRET, see .env.example}
+    ports:
+      - "127.0.0.1:${KEYCLOAK_PORT:-8081}:8080"
+    volumes:
+      - ./deploy/keycloak/realms:/opt/keycloak/data/import:ro
 
   api:
     profiles: ["api"]
