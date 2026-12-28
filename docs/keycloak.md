@@ -90,11 +90,7 @@ admin console (**Realm settings** > **Action** > **Delete**) and restart Keycloa
 realm files. [`env.sh`](../deploy/k8s/env.sh) writes its secrets to `keycloak.env`; see
 [Running the API in kind](running-in-kind.md#create-the-database-secret). Reach it on the same
 address as compose, so tokens and the Google redirect URI match (stop the compose Keycloak
-first):
-
-```sh
-kubectl port-forward service/keycloak 8081:8080
-```
+first). [`up.ps1`](running-in-kind.md#start-and-stop) forwards that port for you.
 
 Kind always uses port 8081 and ignores `KEYCLOAK_PORT`. If you changed it for compose, also
 register the `localhost:8081` redirect URI in the Google client.
