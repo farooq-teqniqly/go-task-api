@@ -55,6 +55,9 @@ The admin console is <http://localhost:8081/admin>; sign in as `admin` with
 Postgres, so users survive restarts and are lost with `podman compose down -v`. It runs in
 development mode over plain HTTP, published on loopback only.
 
+The `keycloak-db-init` container creates that database if it is missing and then stops, so
+`Exited (0)` is its normal state. It uses the Postgres image only for `psql` and `createdb`.
+
 ## Add a user
 
 Only users you create can sign in. In the admin console, select the `go-task-api` realm:

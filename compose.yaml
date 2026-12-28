@@ -33,8 +33,9 @@ services:
       retries: 30
 
   # Creates Keycloak's database on the shared Postgres. A script in the Postgres image's
-  # init directory would not run on a volume that already exists, so this runs on every start.
-  keycloak-db:
+  # init directory would not run on a volume that already exists, so this runs on every start
+  # and then exits. It is not a second database server.
+  keycloak-db-init:
     image: *postgres-image
     depends_on:
       db:
@@ -53,7 +54,7 @@ services:
     image: quay.io/keycloak/keycloak:26.8.4
     command: ["start-dev", "--import-realm"]
     depends_on:
-      keycloak-db:
+      keycloak-db-init:
         condition: service_completed_successfully
     environment:
       KC_DB: postgres
