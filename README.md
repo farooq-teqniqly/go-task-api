@@ -11,7 +11,8 @@ tasks, administrators on anyone's, and each access to a task is recorded in an a
 ## Getting started
 
 New to the repo? Start with the [developer onboarding guide](docs/developer-onboarding.md):
-prerequisites, setup, project layout, git hooks, and commit conventions.
+prerequisites, setup, project layout, git hooks, and commit conventions. Errors are reported to
+[Sentry](docs/sentry.md), and that page explains it for newcomers.
 
 ## Running locally
 

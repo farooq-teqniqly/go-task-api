@@ -16,11 +16,11 @@ until you see the whole path.
 |---|---|---|
 | `main` | Calls `serve`, logs and exits non-zero on error | Not unit-tested; checked by hand |
 | `logLevel` | Reads `LOG_LEVEL` (default `info`; an unknown value is reported so `serve` can warn) | `TestLogLevel_...` |
-| `serve` | Installs the logger that adds the request id and user id, arranges for Ctrl+C to cancel a context, picks the repository, and opens the listener | `TestServe_...` covers a bad setting; the rest is checked by hand |
+| `serve` | Installs the logger that adds the request id and user id, starts [Sentry](sentry.md) when `SENTRY_DSN` is set, arranges for Ctrl+C to cancel a context, picks the repository, and opens the listener | `TestServe_...` covers a bad setting; the rest is checked by hand |
 | `requireLoopbackHost` | Reads `REQUIRE_LOOPBACK_HOST`, which keeps the host check on for a wider binding | `TestRequireLoopbackHost_...` |
 | `listenAddr` | Builds the listen address from `BIND_HOST` and `PORT` | `TestListenAddr_...` |
 | `openStore` | Returns the Postgres repositories and fails if `DATABASE_URL` is unset: retries the first connection for about 30 seconds with backoff, applies migrations, and returns an error (there is no fallback store) if either fails | `TestOpenStore_...`, `TestRetryWithBackoff_...` |
-| `run` | Wraps the handler it is given in `safeheaders.Middleware` (outermost), `requestid.Middleware`, `logcontext.Middleware`, `accesslog.Middleware` and `guardHost`, serves until the context is cancelled, then shuts down | `TestRun_...`, including access-log wiring |
+| `run` | Wraps the handler it is given in `safeheaders.Middleware` (outermost), `requestid.Middleware`, `logcontext.Middleware`, `accesslog.Middleware`, `sentryMiddleware` and `guardHost`, serves until the context is cancelled, then shuts down | `TestRun_...`, including access-log wiring |
 | `guardHost` | On a loopback listener, or with `REQUIRE_LOOPBACK_HOST`, rejects a foreign `Host` header | `TestGuardHost_...`, `TestRun_...` |
 | `newServer` | Sets the server's timeouts | `TestNewServer_...` |
 | `authConfig` | Reads `OIDC_ISSUER` and `OIDC_KEYS_URL` | `TestAuthConfig_...` |
@@ -43,7 +43,7 @@ sequenceDiagram
     newHandler-->>serve: http.Handler
     serve->>serve: listenAddr (BIND_HOST, PORT), net.Listen
     serve->>run: run(ctx, listener, handler, logger, requireHost)
-    Note over run: wraps it, innermost first, in guardHost (loopback listener or REQUIRE_LOOPBACK_HOST),<br/>accesslog, logcontext, requestid and safeheaders
+    Note over run: wraps it, innermost first, in guardHost (loopback listener or REQUIRE_LOOPBACK_HOST),<br/>sentryMiddleware,<br/>accesslog, logcontext, requestid and safeheaders
     run->>Server: go Serve(listener)
     Note over run: blocks in select until ctx is done or Serve fails
     OS-->>run: Ctrl+C cancels ctx

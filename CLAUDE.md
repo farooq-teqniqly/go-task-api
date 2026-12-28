@@ -34,7 +34,7 @@ Not obvious from the code:
   other's, and implements `task_management`'s `UserDirectory` port over the user repository.
 - Both contexts' repositories are composed into one `store` in `cmd/api`, so their method names
   must not collide (`List` and `ListUsers`).
-- `requestid`, `logcontext`, `accesslog`, and `safeheaders` are wired once, in `run`, and sign-in once,
+- `requestid`, `logcontext`, `accesslog`, `safeheaders`, and Sentry are wired once, in `run`, and sign-in once,
   in `newHandler`, so a new route needs none of them; see [`docs/request-pipeline.md`](docs/request-pipeline.md).
 - `go test ./...` and the `pre-push` hook need a container runtime, because the tests start a
   real Postgres and Keycloak. On Podman, a manual `go test` needs `TESTCONTAINERS_RYUK_DISABLED=true`; see
