@@ -126,9 +126,9 @@ The address changes each time cloud-provider-kind restarts, so read it again fro
 
 In PowerShell, use `curl.exe`.
 
-The Service is [`service.yaml`](../deploy/k8s/base/service.yaml). The published image is `linux/amd64` only,
-so on an arm64 machine the pod fails with an exec format error; build and load your own image
-instead (see [Run your own code](#run-your-own-code)).
+The Service is [`service.yaml`](../deploy/k8s/base/service.yaml). The published image is
+`linux/amd64` only, so on an arm64 machine the pod fails with an exec format error; build and load
+your own image instead (see [Run your own code](#run-your-own-code)).
 
 To check the whole API, run the [Bruno collection](developer-onboarding.md#end-to-end-tests-with-bruno)
 with the `kind` environment. The Service's address changes whenever cloud-provider-kind
