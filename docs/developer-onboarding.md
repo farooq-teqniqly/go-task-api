@@ -65,6 +65,9 @@ it, none of the checks below run locally.
 bruno/                           Bruno collection: end-to-end tests against a running API
 cmd/api/                         composition root; the only place concrete types are wired
 compose.yaml                     dev Postgres, plus the API image (`api` profile) and pgAdmin (`tools` profile)
+docs/adr/                        decision records
+docs/specs/                      designs agreed before implementation
+GLOSSARY-MAP.md                  domain terms: points to each context's GLOSSARY.md
 deploy/                          kind cluster config and Kubernetes manifests: API, Postgres, optional pgAdmin (see running-in-kind.md)
 internal/<context>/
   domain/                        entities, value objects, repository interfaces
