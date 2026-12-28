@@ -89,3 +89,6 @@ first):
 ```sh
 kubectl port-forward service/keycloak 8081:8080
 ```
+
+Kind always uses port 8081 and ignores `KEYCLOAK_PORT`. If you changed it for compose, also
+register the `localhost:8081` redirect URI in the Google client.

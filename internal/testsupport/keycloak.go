@@ -83,7 +83,10 @@ func (k *Keycloak) Terminate(ctx context.Context) error { return k.stop(ctx) }
 
 func realmFiles(dir string) ([]testcontainers.ContainerFile, error) {
 	paths, err := filepath.Glob(filepath.Join(dir, "*-realm.json"))
-	if err != nil || len(paths) == 0 {
+	if err != nil {
+		return nil, fmt.Errorf("finding realm files in %s: %w", dir, err)
+	}
+	if len(paths) == 0 {
 		return nil, fmt.Errorf("no *-realm.json files in %s", dir)
 	}
 
@@ -114,11 +117,11 @@ func containerLogs(ctx context.Context, c testcontainers.Container) string {
 
 	logs, err := c.Logs(ctx)
 	if err != nil {
-		return ""
+		return fmt.Sprintf(" (reading container logs: %v)", err)
 	}
 	out, err := io.ReadAll(logs)
 	if err != nil {
-		return ""
+		return fmt.Sprintf(" (reading container logs: %v)", err)
 	}
 	lines := strings.Split(string(out), "\n")
 	fmt.Fprintln(os.Stderr, strings.Join(lines[max(0, len(lines)-40):], "\n"))

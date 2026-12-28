@@ -78,7 +78,7 @@ bash deploy/k8s/env.sh
 [`keycloak.env`](../deploy/keycloak/keycloak.env.example) and the pgAdmin add-on's `pgadmin.env`
 from your exported variables and `.env`, taking any value they do not set from `.env.example`,
 and overwrites existing files. It does not write `pgadmin.env` while the pgAdmin password is
-the placeholder. On a database that already exists, new credentials also need
+the placeholder, nor `keycloak.env` while the Keycloak admin password or test client secret is. On a database that already exists, new credentials also need
 [Changing the password](#changing-the-password). To set values by hand instead:
 
 ```sh

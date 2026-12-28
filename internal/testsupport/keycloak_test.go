@@ -2,6 +2,7 @@ package testsupport_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -36,6 +37,16 @@ func TestStartKeycloak_CannotStart_ReturnsError(t *testing.T) {
 				t.Fatalf("StartKeycloak() = %v, %v, want nil and an error", kc, err)
 			}
 		})
+	}
+}
+
+func TestStartKeycloak_MalformedDirPattern_ReportsGlobError(t *testing.T) {
+	t.Parallel()
+
+	_, err := testsupport.StartKeycloak(context.Background(), "[")
+
+	if !errors.Is(err, filepath.ErrBadPattern) {
+		t.Fatalf("StartKeycloak() error = %v, want filepath.ErrBadPattern", err)
 	}
 }
 
