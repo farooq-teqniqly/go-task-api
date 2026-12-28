@@ -16,5 +16,10 @@ func OwnedBy(owner OwnerID) SingleOwner { return SingleOwner{owner: owner} }
 // Owner returns the user whose tasks are in scope.
 func (s SingleOwner) Owner() OwnerID { return s.owner }
 
-func (EveryOwner) isScope()  {}
-func (SingleOwner) isScope() {}
+func (EveryOwner) isScope() {
+	// Empty: it only marks the type as a Scope.
+}
+
+func (SingleOwner) isScope() {
+	// Empty: it only marks the type as a Scope.
+}
