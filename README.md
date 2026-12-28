@@ -2,6 +2,12 @@
 
 A task-management REST API written in Go, structured around domain-driven design.
 
+## User management
+
+People sign in with Google through [Keycloak](docs/keycloak.md). Subscribers work only on their own
+tasks, administrators on anyone's, and each access to a task is recorded in an audit table. The
+[user management spec](docs/specs/user-management.md) has the rules.
+
 ## Getting started
 
 New to the repo? Start with the [developer onboarding guide](docs/developer-onboarding.md):

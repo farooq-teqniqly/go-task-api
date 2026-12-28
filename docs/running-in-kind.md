@@ -96,10 +96,9 @@ support package; a test fails if it does not.
 
 ## Deploy
 
-The image tag in [`deployment.yaml`](../deploy/k8s/base/deployment.yaml) is the first release that
-requires Postgres (0.2.0). That release predates sign-in: it takes no tokens and trusts whatever
-owner a client names. Until a later release, [run your own code](#run-your-own-code) right after
-applying the manifests.
+The manifests run the released image whose tag is set in
+[`deployment.yaml`](../deploy/k8s/base/deployment.yaml). To run unreleased changes instead, see
+[Run your own code](#run-your-own-code).
 
 ```sh
 kubectl apply -k deploy/k8s/base
@@ -127,10 +126,9 @@ The address changes each time cloud-provider-kind restarts, so read it again fro
 
 In PowerShell, use `curl.exe`.
 
-The image tag is set in [`deployment.yaml`](../deploy/k8s/base/deployment.yaml) and the Service
-is [`service.yaml`](../deploy/k8s/base/service.yaml). The published image is `linux/amd64` only,
-so on an arm64 machine the pod fails with an exec format error; build and load your own image
-instead (see [Run your own code](#run-your-own-code)).
+The Service is [`service.yaml`](../deploy/k8s/base/service.yaml). The published image is
+`linux/amd64` only, so on an arm64 machine the pod fails with an exec format error; build and load
+your own image instead (see [Run your own code](#run-your-own-code)).
 
 To check the whole API, run the [Bruno collection](developer-onboarding.md#end-to-end-tests-with-bruno)
 with the `kind` environment. The Service's address changes whenever cloud-provider-kind
