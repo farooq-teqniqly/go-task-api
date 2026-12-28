@@ -1,0 +1,39 @@
+package testsupport_test
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/farooq-teqniqly/go-task-api/internal/testsupport"
+)
+
+func TestStartKeycloak_CannotStart_ReturnsError(t *testing.T) {
+	t.Parallel()
+	withRealm := t.TempDir()
+	if err := os.WriteFile(filepath.Join(withRealm, "x-realm.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatalf("writing realm file: %v", err)
+	}
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	tests := []struct {
+		name string
+		dir  string
+	}{
+		{"no realm files", t.TempDir()},
+		{"context already cancelled", withRealm},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			kc, err := testsupport.StartKeycloak(cancelled, tt.dir)
+
+			if err == nil || kc != nil {
+				t.Fatalf("StartKeycloak() = %v, %v, want nil and an error", kc, err)
+			}
+		})
+	}
+}

@@ -39,5 +39,8 @@ docs/pr-reviews/
 # Kind cluster database credentials (see deploy/k8s/base/postgres.env.example)
 deploy/k8s/base/postgres.env
 
+# Kind cluster Keycloak secrets (see deploy/keycloak/keycloak.env.example)
+deploy/keycloak/keycloak.env
+
 # Kind cluster pgAdmin login (see deploy/k8s/tools/pgadmin.env.example)
 deploy/k8s/tools/pgadmin.env

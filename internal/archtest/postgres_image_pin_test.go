@@ -57,6 +57,7 @@ func TestPostgresImage_AcrossComposeKindAndTestSupport_IsOneTag(t *testing.T) {
 	}{
 		{"compose file", "compose.yaml"},
 		{"kind manifest", filepath.Join("deploy", "k8s", "base", "postgres.yaml")},
+		{"keycloak database init", filepath.Join("deploy", "keycloak", "keycloak.yaml")},
 		{"release smoke test", filepath.Join(".github", "workflows", "release.yaml")},
 	}
 	for _, tt := range tests {

@@ -48,6 +48,7 @@ jobs:
               - "Dockerfile"
               - ".dockerignore"
               - "compose.yaml"
+              - "deploy/keycloak/**"
               - ".env.example"
               - ".github/workflows/**"
               - ".githooks/**"
@@ -374,6 +375,7 @@ jobs:
       - name: Build and validate the kustomize base
         run: |
           cp deploy/k8s/base/postgres.env.example deploy/k8s/base/postgres.env
+          cp deploy/keycloak/keycloak.env.example deploy/keycloak/keycloak.env
           kubectl kustomize deploy/k8s/base > rendered.yaml
           version=$(grep -oE 'kindest/node:v[0-9]+\.[0-9]+\.[0-9]+' deploy/kind/cluster.yaml | head -n 1 | sed 's/.*:v//')
           [ -n "$version" ] || { echo "No kindest/node version in deploy/kind/cluster.yaml." >&2; exit 1; }

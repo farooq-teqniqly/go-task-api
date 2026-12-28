@@ -52,6 +52,9 @@ write() {
 
 write "$root/deploy/k8s/base/postgres.env" POSTGRES_USER POSTGRES_PASSWORD POSTGRES_DB
 
+write "$root/deploy/keycloak/keycloak.env" \
+  KEYCLOAK_ADMIN_PASSWORD GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET KEYCLOAK_TEST_CLIENT_SECRET
+
 # pgAdmin's login is reachable through a load balancer, so the committed placeholder is refused.
 pgadmin_password=$(resolve PGADMIN_DEFAULT_PASSWORD)
 if [[ $pgadmin_password == change-me ]]; then

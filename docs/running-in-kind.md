@@ -1,7 +1,7 @@
 # Running the API in kind
 
 A companion to the [developer onboarding guide](developer-onboarding.md). It runs the API in a
-local [kind](https://kind.sigs.k8s.io/) cluster and exposes it with a `LoadBalancer` Service,
+local [kind](https://kind.sigs.k8s.io/) cluster, with Postgres and [Keycloak](keycloak.md#in-kind), and exposes it with a `LoadBalancer` Service,
 which [cloud-provider-kind](https://github.com/kubernetes-sigs/cloud-provider-kind) fulfills.
 
 The API has no authentication. The load balancer address is reachable from your host, and any
@@ -74,7 +74,8 @@ on Windows):
 bash deploy/k8s/env.sh
 ```
 
-[`env.sh`](../deploy/k8s/env.sh) writes `postgres.env` and the pgAdmin add-on's `pgadmin.env`
+[`env.sh`](../deploy/k8s/env.sh) writes `postgres.env`, Keycloak's
+[`keycloak.env`](../deploy/keycloak/keycloak.env.example) and the pgAdmin add-on's `pgadmin.env`
 from your exported variables and `.env`, taking any value they do not set from `.env.example`,
 and overwrites existing files. It does not write `pgadmin.env` while the pgAdmin password is
 the placeholder. On a database that already exists, new credentials also need
@@ -87,7 +88,8 @@ cp deploy/k8s/base/postgres.env.example deploy/k8s/base/postgres.env
 Edit `postgres.env` and set `POSTGRES_PASSWORD`; the keys are listed in
 [`postgres.env.example`](../deploy/k8s/base/postgres.env.example). Keep the password free of
 characters that need escaping in a URL (`@ : / ? # %`), because the API's `DATABASE_URL` is built
-from it. `kubectl apply -k` fails until the file exists. The Postgres image tag in
+from it. `kubectl apply -k` fails until the file exists, and until
+`deploy/keycloak/keycloak.env` exists too (copy its `.example` when setting values by hand). The Postgres image tag in
 [`postgres.yaml`](../deploy/k8s/base/postgres.yaml) must match `compose.yaml` and the test
 support package; a test fails if it does not.
 
@@ -99,6 +101,7 @@ requires Postgres (0.2.0). To run your own code instead, see [Run your own code]
 ```sh
 kubectl apply -k deploy/k8s/base
 kubectl rollout status statefulset/postgres
+kubectl rollout status deployment/keycloak
 kubectl rollout status deployment/go-task-api
 kubectl get service go-task-api
 ```

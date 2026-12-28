@@ -46,7 +46,8 @@ internal/
   shared_kernel/accesslog/           Debug-level access log middleware, also shared
   shared_kernel/safeheaders/         no-store and nosniff headers middleware, also shared
   shared_kernel/migrate/             applies a context's embedded SQL migrations to its own Postgres schema
-  testsupport/                       test-only Postgres container helper; production code must not import it
+  testsupport/                       test-only Postgres and Keycloak container helpers; production code must not import it
+  keycloaktest/                      tests of the Keycloak realm files; no production code
   openapi/                           the API description, embedded and served
 ```
 

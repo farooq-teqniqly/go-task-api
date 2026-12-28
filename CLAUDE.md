@@ -34,10 +34,11 @@ Not obvious from the code:
 - `requestid`, `accesslog`, and `safeheaders` are wired once, in `run`, so a new route needs none of
   them; see [`docs/request-pipeline.md`](docs/request-pipeline.md).
 - `go test ./...` and the `pre-push` hook need a container runtime, because the tests start a
-  real Postgres. On Podman, a manual `go test` needs `TESTCONTAINERS_RYUK_DISABLED=true`; see
+  real Postgres and Keycloak. On Podman, a manual `go test` needs `TESTCONTAINERS_RYUK_DISABLED=true`; see
   [Container runtime for tests](docs/developer-onboarding.md#container-runtime-for-tests).
 - The Postgres image tag is pinned in `compose.yaml`, `deploy/k8s/base/postgres.yaml`,
-  `testsupport.PostgresImage`, and the workflows; a test in `archtest` fails when they differ.
+  `deploy/keycloak/keycloak.yaml`, `testsupport.PostgresImage`, and the workflows; a test in `archtest`
+  fails when they differ. The Keycloak image is pinned the same way (`testsupport.KeycloakImage`).
 - The remaining top-level directories (`deploy/`, `bruno/`, `compose.yaml`, `internal/openapi/`,
   `internal/testsupport/`) are described in the onboarding guide.
 
@@ -59,6 +60,8 @@ Not obvious from the code:
   reads it, so the pre-push hook also runs when only the spec changes.
 - The pre-push hook also runs when only `Dockerfile` or `.dockerignore` changes, to match
   CI's path filter. Only CI's `e2e` job builds the image.
+- It also runs when only a file under `deploy/keycloak/` changes, because tests import the realm
+  files.
 - Your shell tool does not load `~/.bashrc`, so the
   [Git Bash race-detector fix](docs/developer-onboarding.md#race-detector-fails-in-git-bash)
   does not apply to it. Run the race detector as

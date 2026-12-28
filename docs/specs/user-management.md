@@ -1,6 +1,6 @@
 # User management: authentication, authorization and audit
 
-Status: agreed design, not yet implemented. Terms are defined in the
+Status: agreed design; [delivery](#delivery) step 1 is implemented. Terms are defined in the
 [glossary map](../../GLOSSARY-MAP.md).
 
 ## Problem
@@ -110,10 +110,15 @@ Each step is its own pull request. The release is the state after the last one.
 3. Ownership and administrator rules.
 4. Audit.
 
-## To verify during implementation
+## Verified during implementation
 
-- Roles arrive in the `realm_access.roles` claim, and the API's audience needs an explicit
-  mapper. Neither was confirmed in the Keycloak docs.
-- The first-login flow settings that link a pre-created user and refuse unknown accounts
-  ([docs](https://www.keycloak.org/docs/latest/server_admin/index.html)).
-- The Google redirect URI for a local Keycloak.
+The tests in [`internal/keycloaktest`](../../internal/keycloaktest/) check these against a real
+Keycloak:
+
+- Roles arrive in the `realm_access.roles` claim, and the `go-task-api` audience needs an
+  explicit mapper.
+- A first-login flow of "detect existing broker user" then "automatically link" signs in a
+  pre-created user and refuses unknown accounts.
+- The redirect URI is `<keycloak>/realms/go-task-api/broker/google/endpoint`.
+
+The login with real Google is checked by hand; see [Keycloak](../keycloak.md#add-a-user).
