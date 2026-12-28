@@ -1,6 +1,6 @@
 # User management: authentication, authorization and audit
 
-Status: agreed design; [delivery](#delivery) steps 1 to 3 are implemented, except creating tasks for another user and `GET /users`. Terms are defined in the
+Status: agreed design; [delivery](#delivery) steps 1 to 3 are implemented. Terms are defined in the
 [glossary map](../../GLOSSARY-MAP.md).
 
 ## Problem

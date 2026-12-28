@@ -8,6 +8,8 @@ import (
 
 type createTaskRequest struct {
 	Title string `json:"title"`
+	// OwnerID is a pointer so that leaving it out differs from naming an empty owner.
+	OwnerID *string `json:"owner_id"`
 }
 
 type taskResponse struct {

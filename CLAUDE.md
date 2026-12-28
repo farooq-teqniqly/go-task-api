@@ -31,7 +31,9 @@ Not obvious from the code:
   and `USER` (`user_management`'s `UserID`) are in use. `task_management`'s `OwnerID` parses
   `USER` ids itself rather than import that context, so keep the two formats in step. Likewise
   `task_management`'s `Role` repeats the role names; `cmd/api` translates one context's types to the
-  other's.
+  other's, and implements `task_management`'s `UserDirectory` port over the user repository.
+- Both contexts' repositories are composed into one `store` in `cmd/api`, so their method names
+  must not collide (`List` and `ListUsers`).
 - `requestid`, `logcontext`, `accesslog`, and `safeheaders` are wired once, in `run`, and sign-in once,
   in `newHandler`, so a new route needs none of them; see [`docs/request-pipeline.md`](docs/request-pipeline.md).
 - `go test ./...` and the `pre-push` hook need a container runtime, because the tests start a

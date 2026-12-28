@@ -1,0 +1,24 @@
+meta {
+  name: List users
+  type: http
+  seq: 15
+}
+
+get {
+  url: {{baseUrl}}/users
+  body: none
+  auth: inherit
+}
+
+tests {
+  // CI signs in as a subscriber, who may not list users. An administrator gets the list.
+  test("returns the users to an administrator and a 403 to a subscriber", function () {
+    if (res.status === 403) {
+      expect(res.getHeader("content-type")).to.equal("application/problem+json");
+      return;
+    }
+    expect(res.status).to.equal(200);
+    expect(res.body[0].id).to.match(/^USER-[0-9A-HJKMNP-TV-Z]{10}$/);
+    expect(res.body[0].email).to.be.a("string");
+  });
+}

@@ -84,11 +84,22 @@ func (s *SignIn) record(next nethttp.Handler) nethttp.Handler {
 // recordFailed answers a request whose user could not be recorded. A client that went away
 // ends the query too, and that is not a fault of the server.
 func (s *SignIn) recordFailed(w nethttp.ResponseWriter, r *nethttp.Request, err error) {
-	if errors.Is(err, context.Canceled) && errors.Is(r.Context().Err(), context.Canceled) {
-		s.auth.logger.InfoContext(r.Context(), "request cancelled", "method", r.Method, "path", r.URL.Path)
-		problem.Write(w, r, nethttp.StatusServiceUnavailable, "the request was cancelled")
+	if answeredCancelled(w, r, s.auth.logger, err) {
 		return
 	}
 	s.auth.logger.ErrorContext(r.Context(), "recording the user failed", "error", err)
 	problem.Write(w, r, nethttp.StatusInternalServerError, problem.InternalDetail)
+}
+
+// answeredCancelled answers a request that failed with err only because the client went away,
+// which is not a fault of the server, and reports whether it did.
+func answeredCancelled(w nethttp.ResponseWriter, r *nethttp.Request, logger *slog.Logger, err error) bool {
+	// Both must hold: a store that cancels its own work while the request is live is a fault.
+	if !errors.Is(err, context.Canceled) || !errors.Is(r.Context().Err(), context.Canceled) {
+		return false
+	}
+	logger.InfoContext(r.Context(), "request cancelled", "method", r.Method, "path", r.URL.Path)
+	problem.Write(w, r, nethttp.StatusServiceUnavailable, "the request was cancelled")
+
+	return true
 }

@@ -38,3 +38,22 @@ func TestSelectRole_RoleNames_ReturnsTheOnlyRole(t *testing.T) {
 		})
 	}
 }
+
+func TestRole_IsAdministrator_Role_ReportsWhetherItIs(t *testing.T) {
+	t.Parallel()
+	for name, want := range map[string]bool{"administrator": true, "subscriber": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			role, err := domain.SelectRole([]string{name})
+			if err != nil {
+				t.Fatalf("SelectRole: %v", err)
+			}
+
+			got := role.IsAdministrator()
+
+			if got != want {
+				t.Errorf("IsAdministrator() = %t, want %t", got, want)
+			}
+		})
+	}
+}

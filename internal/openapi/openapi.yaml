@@ -3,8 +3,9 @@ info:
   title: go-task-api
   version: 0.1.0
   description: |
-    Task management. Every task belongs to the signed-in user who created it. A subscriber
-    sees and changes only their own tasks; an administrator, anyone's.
+    Task management. Every task belongs to one user: the signed-in user who created it, unless
+    an administrator named another. A subscriber sees and changes only their own tasks; an
+    administrator, anyone's.
 
     Every request, except `GET /openapi.yaml` and `GET /readyz`, needs a bearer access token
     from the configured Keycloak realm. The token must carry exactly one of the
@@ -40,6 +41,35 @@ servers:
 security:
   - bearerAuth: []
 paths:
+  /users:
+    parameters:
+      - $ref: "#/components/parameters/RequestID"
+    get:
+      operationId: listUsers
+      summary: List the known users
+      description: |
+        For administrators, to find whom to create a task for. A user is known from their
+        first request on. Query parameters are ignored.
+      responses:
+        "200":
+          description: Every known user, ordered by email and then id.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/RequestID"
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/User"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenNotAdministrator"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
   /openapi.yaml:
     parameters:
       - $ref: "#/components/parameters/RequestID"
@@ -92,9 +122,9 @@ paths:
         required: true
         description: |
           A single JSON object of valid UTF-8, at most 4096 bytes. The server reads it as
-          JSON whatever the `Content-Type` header says. The server matches the field name
+          JSON whatever the `Content-Type` header says. The server matches field names
           ignoring case, so `Title` is accepted too, and of several strings the last wins.
-          Send one `title`, the only name the schema declares.
+          Send each field once, under the name the schema declares.
         content:
           application/json:
             schema:
@@ -120,11 +150,13 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          $ref: "#/components/responses/ForbiddenOwner"
         "408":
           $ref: "#/components/responses/RequestTimeout"
         "413":
           $ref: "#/components/responses/ContentTooLarge"
+        "422":
+          $ref: "#/components/responses/UnknownOwner"
         "500":
           $ref: "#/components/responses/InternalServerError"
         "503":
@@ -307,6 +339,14 @@ components:
             Surrounding whitespace is trimmed. What remains must be 1 to 150 characters
             (code points) with no control characters. No `maxLength` is declared because
             the limit applies after trimming.
+        owner_id:
+          type: string
+          nullable: true
+          pattern: "^[Uu][Ss][Ee][Rr]-[0-9A-TV-Za-tv-z]{10}$"
+          description: |
+            Who owns the task, read as a task id is: case is ignored, and `O` reads as `0` and
+            `I` or `L` as `1`. Left out or `null`, the task is the caller's own. An
+            administrator may name any known user, a subscriber only themself.
     Task:
       type: object
       additionalProperties: false
@@ -329,6 +369,17 @@ components:
           $ref: "#/components/schemas/Timestamp"
         updated_at:
           $ref: "#/components/schemas/Timestamp"
+    User:
+      type: object
+      additionalProperties: false
+      required: [id, email]
+      properties:
+        id:
+          type: string
+          pattern: "^USER-[0-9A-HJKMNP-TV-Z]{10}$"
+        email:
+          type: string
+          description: The address the identity provider last reported.
     Timestamp:
       type: string
       format: date-time
@@ -363,7 +414,7 @@ components:
           schema:
             $ref: "#/components/schemas/Task"
     BadRequest:
-      description: The task id, request body or title is invalid.
+      description: The task id, request body, title or owner id is invalid.
       content:
         application/problem+json:
           schema:
@@ -398,6 +449,20 @@ components:
       description: |
         A subscriber named another owner, or the token is genuine but does not carry exactly one
         of the two roles, or has no valid email address.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    ForbiddenNotAdministrator:
+      description: |
+        The caller is not an administrator, or the token is genuine but does not carry exactly
+        one of the two roles, or has no valid email address.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    UnknownOwner:
+      description: The named owner is not a known user.
       content:
         application/problem+json:
           schema:
