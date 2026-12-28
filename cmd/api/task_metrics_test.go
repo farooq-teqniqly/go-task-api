@@ -214,6 +214,22 @@ func TestNewHandler_SignedInRequest_MetricsCarryTheUserIDAndNothingElseAboutThem
 	}
 }
 
+// onlyAcquireWait returns the milliseconds of the one acquire wait sent, after checking that
+// it is a distribution.
+func onlyAcquireWait(t *testing.T, client *sentry.Client, transport *sentry.MockTransport) float64 {
+	t.Helper()
+	found := metricsNamed(client, transport, "db.pool.acquire_wait")
+	if len(found) != 1 {
+		t.Fatalf("got %d metrics, want 1", len(found))
+	}
+	wait, _ := found[0].Value.Float64()
+	if found[0].Type != sentry.MetricTypeDistribution || found[0].Unit != sentry.UnitMillisecond || wait < 0 {
+		t.Errorf("metric = %s %v %q", found[0].Type, wait, found[0].Unit)
+	}
+
+	return wait
+}
+
 // A threshold this long keeps the acquires from being logged: the metric does not depend on it.
 func TestConnectPool_Acquire_RecordsTheWait(t *testing.T) {
 	t.Parallel()
@@ -241,14 +257,7 @@ func TestConnectPool_Acquire_RecordsTheWait(t *testing.T) {
 				conn.Release()
 			}
 
-			found := metricsNamed(client, transport, "db.pool.acquire_wait")
-			if len(found) != 1 {
-				t.Fatalf("got %d metrics, want 1", len(found))
-			}
-			wait, _ := found[0].Value.Float64()
-			if found[0].Type != sentry.MetricTypeDistribution || found[0].Unit != sentry.UnitMillisecond || wait < 0 {
-				t.Errorf("metric = %s %v %q", found[0].Type, wait, found[0].Unit)
-			}
+			wait := onlyAcquireWait(t, client, transport)
 			if tt.held && wait < 90 {
 				t.Errorf("wait = %vms, want the 100ms timeout", wait)
 			}
@@ -289,8 +298,11 @@ func TestMeteredStore_CanceledCall_IsNotCountedAsAServerFault(t *testing.T) {
 				cancel()
 			}
 
-			_, _ = meteredStore{failingList{err: tt.err}}.List(ctx, domain.EveryOwner{}, domain.Attempt{})
+			_, err := meteredStore{failingList{err: tt.err}}.List(ctx, domain.EveryOwner{}, domain.Attempt{})
 
+			if !errors.Is(err, tt.err) {
+				t.Errorf("List() error = %v, want %v passed through", err, tt.err)
+			}
 			if got := len(metricsNamed(client, transport, "tasks.operations")); got != tt.want {
 				t.Errorf("counted %d, want %d", got, tt.want)
 			}
