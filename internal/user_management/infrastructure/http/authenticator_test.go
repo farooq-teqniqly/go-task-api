@@ -358,15 +358,33 @@ func newLongLived(t *testing.T, issuer *testsupport.Issuer) *longLived {
 	return l
 }
 
-func (l *longLived) expect(t *testing.T, token string, status int) {
-	t.Helper()
-
+func (l *longLived) status(token string) int {
 	req := httptest.NewRequest(nethttp.MethodGet, "/tasks", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	rec := httptest.NewRecorder()
 	l.handler.ServeHTTP(rec, req)
-	if rec.Code != status {
-		t.Errorf("status = %d, want %d", rec.Code, status)
+
+	return rec.Code
+}
+
+func (l *longLived) expect(t *testing.T, token string, status int) {
+	t.Helper()
+
+	if got := l.status(token); got != status {
+		t.Errorf("status = %d, want %d", got, status)
+	}
+}
+
+// eventually repeats try until it reports true. go-oidc forgets a finished key fetch only
+// after waking those who waited on it, so a request made straight after one can be handed
+// its result instead of fetching again.
+func eventually(t *testing.T, try func() bool) {
+	t.Helper()
+
+	for deadline := time.Now().Add(5 * time.Second); !try(); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("gave up waiting for the keys to be fetched again")
+		}
 	}
 }
 
@@ -384,10 +402,10 @@ func TestRequire_RepeatedBadTokens_FetchKeysOncePerInterval(t *testing.T) {
 		t.Errorf("fetches = %d, want 1", got)
 	}
 	auth.now = auth.now.Add(10 * time.Second)
-	auth.expect(t, forged, nethttp.StatusUnauthorized)
-	if got := issuer.Fetches(); got != 2 {
-		t.Errorf("fetches after the interval = %d, want 2", got)
-	}
+	eventually(t, func() bool {
+		auth.expect(t, forged, nethttp.StatusUnauthorized)
+		return issuer.Fetches() == 2
+	})
 }
 
 func TestRequire_RotatedKey_IsAcceptedAfterTheInterval(t *testing.T) {
@@ -399,7 +417,8 @@ func TestRequire_RotatedKey_IsAcceptedAfterTheInterval(t *testing.T) {
 
 	auth.now = auth.now.Add(10 * time.Second)
 
-	auth.expect(t, issuer.Token(t, validClaims("subscriber")), nethttp.StatusOK)
+	rotated := issuer.Token(t, validClaims("subscriber"))
+	eventually(t, func() bool { return auth.status(rotated) == nethttp.StatusOK })
 }
 
 func TestRequire_RemovedKey_IsRefusedOnceTheCacheExpires(t *testing.T) {
