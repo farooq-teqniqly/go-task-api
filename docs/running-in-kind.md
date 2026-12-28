@@ -268,12 +268,12 @@ Deleting `pvc/data-postgres-0` instead resets the database, and its data with it
 
 ## Settings and logs
 
-The base manifest sets `LOG_LEVEL=debug`, so the Debug-level access log is on already. To
-change it, edit the value in [`deployment.yaml`](../deploy/k8s/base/deployment.yaml) and apply
-again, or override it on the live Deployment (a later `kubectl apply` reverts that):
+The base manifest sets `LOG_LEVEL=info`, so the Debug-level access log is off. To turn it on,
+edit the value in [`deployment.yaml`](../deploy/k8s/base/deployment.yaml) and apply again, or
+override it on the live Deployment (a later `kubectl apply` reverts that):
 
 ```sh
-kubectl set env deployment/go-task-api LOG_LEVEL=info   # starts a new pod
+kubectl set env deployment/go-task-api LOG_LEVEL=debug   # starts a new pod
 kubectl set env deployment/go-task-api --list
 kubectl logs -f deployment/go-task-api
 ```

@@ -205,7 +205,7 @@ are no defaults, so the database will not start without a password. The database
 `podman compose down`; add `-v` to wipe it. The credentials are applied only when the volume is first created, so after
 changing them in `.env`, run `down -v` first. The `api` profile also builds the
 [container image](#in-a-container) and runs it against that database once it is healthy, with
-`LOG_LEVEL=debug`:
+`LOG_LEVEL=info`:
 
 ```sh
 podman compose --profile api up -d --build
