@@ -16,6 +16,7 @@ the address to a network.
 - [Prerequisites](#prerequisites)
 - [Create the cluster](#create-the-cluster)
 - [Create the database Secret](#create-the-database-secret)
+- [Send errors to Sentry](#send-errors-to-sentry)
 - [Deploy](#deploy)
 - [Start and stop](#start-and-stop)
 - [Run your own code](#run-your-own-code)
@@ -71,7 +72,7 @@ bash deploy/k8s/env.sh
 ```
 
 [`env.sh`](../deploy/k8s/env.sh) writes `postgres.env`, Keycloak's
-[`keycloak.env`](../deploy/keycloak/keycloak.env.example) and the pgAdmin add-on's `pgadmin.env`
+[`keycloak.env`](../deploy/keycloak/keycloak.env.example), [`sentry.env`](#send-errors-to-sentry) and the pgAdmin add-on's `pgadmin.env`
 from your exported variables and `.env`, taking any value they do not set from `.env.example`,
 and overwrites existing files. It does not write `pgadmin.env` while the pgAdmin password is
 the placeholder, nor `keycloak.env` while the Keycloak admin password or test client secret is. On a database that already exists, new credentials also need
@@ -85,9 +86,31 @@ Edit `postgres.env` and set `POSTGRES_PASSWORD`; the keys are listed in
 [`postgres.env.example`](../deploy/k8s/base/postgres.env.example). Keep the password free of
 characters that need escaping in a URL (`@ : / ? # %`), because the API's `DATABASE_URL` is built
 from it. `kubectl apply -k` fails until the file exists, and until
-`deploy/keycloak/keycloak.env` exists too (copy its `.example` when setting values by hand). The Postgres image tag in
+`deploy/keycloak/keycloak.env` and `deploy/k8s/base/sentry.env` exist too (copy each `.example`
+when setting values by hand). The Postgres image tag in
 [`postgres.yaml`](../deploy/k8s/base/postgres.yaml) must match `compose.yaml` and the test
 support package; a test fails if it does not.
+
+## Send errors to Sentry
+
+The API reports to [Sentry](sentry.md) when `deploy/k8s/base/sentry.env` holds a DSN. The file
+is gitignored and must exist, but the DSN may be empty, which leaves Sentry off.
+
+`bash deploy/k8s/env.sh` writes it from `SENTRY_DSN`, exported or in `.env`; an exported empty value leaves Sentry off. It also rewrites
+the other env files, as [above](#create-the-database-secret). To write only this one, copy the
+example and set the DSN:
+
+```sh
+cp deploy/k8s/base/sentry.env.example deploy/k8s/base/sentry.env
+```
+
+A cluster that was set up before this file existed needs it too, or `kubectl apply -k` fails.
+After changing the DSN, run `kubectl apply -k deploy/k8s/base` again; it replaces the pod.
+
+Events from the cluster have the environment `kind`, so 1 request in 10 is traced; every error
+is sent. The release is the image tag in
+[`deployment.yaml`](../deploy/k8s/base/deployment.yaml), which
+[`kustomization.yaml`](../deploy/k8s/base/kustomization.yaml) copies into `SENTRY_RELEASE`.
 
 ## Deploy
 
@@ -206,6 +229,9 @@ Delete `go-task-api.tar` afterwards; do not commit it.
 
 After another change, repeat with a new tag (`dev2`, and so on). Reusing a tag leaves the
 Deployment unchanged, so no new pod starts.
+
+`SENTRY_RELEASE` still names the released image. If Sentry is on, set it to tell your build
+apart: `kubectl set env deployment/go-task-api SENTRY_RELEASE=dev`.
 
 `kubectl set image` and `kubectl set env` change the live Deployment only. Running
 `kubectl apply -k deploy/k8s/base` again reverts them to what the manifests say.

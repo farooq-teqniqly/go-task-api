@@ -438,7 +438,7 @@ instead.
 | `workflow-lint` | `actionlint` on the workflows and `shellcheck` on `.githooks/` |
 | `docs-lint` | `markdownlint-cli2` (rules in `.markdownlint-cli2.yaml`, including link fragments), and a check that no doc still says a phrase listed in `.github/stale-doc-strings.txt` |
 | `PR description` (its own workflow, so editing the description re-runs it) | Rejects a pull request description that carries a default tool attribution |
-| `manifests` | Renders `deploy/k8s/base` with `kubectl kustomize` (from `postgres.env.example`), validates it with `kubeconform` against the Kubernetes version of the kind nodes in `deploy/kind/cluster.yaml`, and checks that `DATABASE_URL` only expands variables defined before it; also renders and validates `deploy/k8s/tools` |
+| `manifests` | Renders `deploy/k8s/base` with `kubectl kustomize` (from the `.env.example` files), validates it with `kubeconform` against the Kubernetes version of the kind nodes in `deploy/kind/cluster.yaml`, and checks that `DATABASE_URL` only expands variables defined before it; also renders and validates `deploy/k8s/tools` |
 
 Notes:
 

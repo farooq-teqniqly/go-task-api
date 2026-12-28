@@ -39,6 +39,9 @@ docs/pr-reviews/
 # Kind cluster database credentials (see deploy/k8s/base/postgres.env.example)
 deploy/k8s/base/postgres.env
 
+# Kind cluster Sentry DSN (see deploy/k8s/base/sentry.env.example)
+deploy/k8s/base/sentry.env
+
 # Kind cluster Keycloak secrets (see deploy/keycloak/keycloak.env.example)
 deploy/keycloak/keycloak.env
 
