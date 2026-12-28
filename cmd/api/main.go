@@ -88,7 +88,7 @@ func serve() error {
 		return err
 	}
 
-	db, closeStore, err := openStore(ctx, os.Getenv, databaseConnectWindow)
+	db, closeStore, err := openStore(ctx, os.Getenv, databaseConnectWindow, slog.Default())
 	if err != nil {
 		return err
 	}

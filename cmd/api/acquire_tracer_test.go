@@ -166,7 +166,7 @@ func TestOpenStore_SlowAcquireThresholdOutOfRange_ReturnsError(t *testing.T) {
 
 	db, _, err := openStore(context.Background(), func(key string) string {
 		return map[string]string{"DATABASE_URL": pg.NewDatabase(t), "DB_SLOW_ACQUIRE_THRESHOLD": "1s"}[key]
-	}, 5*time.Second)
+	}, 5*time.Second, slog.Default())
 
 	if err == nil || db != nil || !strings.Contains(err.Error(), "DB_SLOW_ACQUIRE_THRESHOLD") {
 		t.Errorf("openStore() = %v, %v; want nil store and an error naming the variable", db, err)
@@ -190,5 +190,25 @@ func TestConnectPool_WarningFromARequest_CarriesItsRequestID(t *testing.T) {
 
 	if out := logs.String(); !strings.Contains(out, "level=WARN") || !strings.Contains(out, "request_id=waited-1") {
 		t.Errorf("log %q, want a warning with request_id=waited-1", out)
+	}
+}
+
+// A threshold of zero makes every traced acquire slow.
+func TestConnectPool_Startup_WritesNoAcquireWarning(t *testing.T) {
+	t.Parallel()
+	logs := &syncBuffer{}
+	tracer := queryTracer{logger: newLogger(logs, slog.LevelInfo)}
+
+	pool, err := connectPool(t.Context(), pg.NewDatabase(t), 5*time.Second, tracer)
+	if err != nil {
+		t.Fatalf("connectPool: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	if err := migratePool(t.Context(), pool); err != nil {
+		t.Fatalf("migratePool: %v", err)
+	}
+
+	if out := logs.String(); out != "" {
+		t.Errorf("log %q, want no acquire warning at startup", out)
 	}
 }

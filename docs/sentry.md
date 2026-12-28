@@ -82,8 +82,10 @@ name the database host and user. A request that its client cancels before the th
 nothing; canceled later, it warns as a failed acquire.
 
 A slow acquire does not always mean the pool is full: the wait includes opening a new
-connection when the pool needs one. Compare `acquired_conns` with `max_conns`. While the
-database is unreachable, each attempt to reach it also warns as a failed acquire.
+connection when the pool needs one, and pinging one that has been idle for more than a second.
+Compare `acquired_conns` with `max_conns`. While the database is unreachable, each attempt to
+reach it also warns as a failed acquire. The first connection and the migrations at startup are
+not logged this way.
 
 `DB_SLOW_ACQUIRE_THRESHOLD` is a duration from `25ms` (the default) to `100ms`. Any other value
 stops the API at startup. It applies with Sentry off too; the compose `api` profile reads it

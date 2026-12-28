@@ -62,7 +62,7 @@ func TestNewHandler_SignedInRequest_SentryEventsCarryOnlyTheUserID(t *testing.T)
 // openPanickingStore returns a store over an empty database whose user list panics.
 func openPanickingStore(t *testing.T) panickingUserList {
 	t.Helper()
-	db, closeStore, err := openStore(context.Background(), envWith(pg.NewDatabase(t)), 5*time.Second)
+	db, closeStore, err := openStore(context.Background(), envWith(pg.NewDatabase(t)), 5*time.Second, slog.Default())
 	if err != nil {
 		t.Fatalf("openStore: %v", err)
 	}

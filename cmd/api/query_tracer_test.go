@@ -22,7 +22,7 @@ func TestNewHandler_TracedRequest_QueriesAreChildSpansWithoutArguments(t *testin
 	t.Parallel()
 
 	issuer := testsupport.NewIssuer(t)
-	db, closeStore, err := openStore(context.Background(), envWith(pg.NewDatabase(t)), 5*time.Second)
+	db, closeStore, err := openStore(context.Background(), envWith(pg.NewDatabase(t)), 5*time.Second, slog.Default())
 	if err != nil {
 		t.Fatalf("openStore: %v", err)
 	}

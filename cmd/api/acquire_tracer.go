@@ -34,12 +34,26 @@ func slowAcquireThreshold(getenv func(string) string) (time.Duration, error) {
 	return threshold, nil
 }
 
-type acquireStartKey struct{}
+type (
+	acquireStartKey struct{}
+	startupKey      struct{}
+)
+
+// duringStartup marks ctx as startup's own work, whose acquires are not logged: no request is
+// waiting, opening the first connection is slow on a healthy start, and a failure is reported
+// by openStore.
+func duringStartup(ctx context.Context) context.Context {
+	return context.WithValue(ctx, startupKey{}, true)
+}
 
 var _ pgxpool.AcquireTracer = queryTracer{}
 
 // TraceAcquireStart notes when the wait for a connection began.
 func (queryTracer) TraceAcquireStart(ctx context.Context, _ *pgxpool.Pool, _ pgxpool.TraceAcquireStartData) context.Context {
+	if ctx.Value(startupKey{}) != nil {
+		return ctx
+	}
+
 	return context.WithValue(ctx, acquireStartKey{}, time.Now())
 }
 

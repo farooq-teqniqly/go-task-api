@@ -41,7 +41,7 @@ func envWith(databaseURL string) func(string) string {
 func TestOpenStore_DatabaseURLUnset_ReturnsError(t *testing.T) {
 	t.Parallel()
 
-	db, _, err := openStore(context.Background(), envWith(""), time.Second)
+	db, _, err := openStore(context.Background(), envWith(""), time.Second, slog.Default())
 
 	if err == nil || !strings.Contains(err.Error(), "DATABASE_URL is required") {
 		t.Errorf("openStore() error = %v, want one saying DATABASE_URL is required", err)
@@ -76,7 +76,7 @@ func TestOpenStore_DatabaseURLSet_ServesTasksFromPostgresAcrossRestart(t *testin
 
 func handlerOverPostgres(t *testing.T, dsn string, issuer *testsupport.Issuer, logger *slog.Logger) http.Handler {
 	t.Helper()
-	db, closeStore, err := openStore(context.Background(), envWith(dsn), 5*time.Second)
+	db, closeStore, err := openStore(context.Background(), envWith(dsn), 5*time.Second, slog.Default())
 	if err != nil {
 		t.Fatalf("openStore() error = %v", err)
 	}
@@ -115,7 +115,7 @@ func TestOpenStore_DatabaseUnreachable_ReturnsErrorWithinWindow(t *testing.T) {
 	started := time.Now()
 
 	db, _, err := openStore(context.Background(),
-		envWith("postgres://postgres:x@127.0.0.1:1/postgres?sslmode=disable"), 600*time.Millisecond)
+		envWith("postgres://postgres:x@127.0.0.1:1/postgres?sslmode=disable"), 600*time.Millisecond, slog.Default())
 
 	if err == nil || db != nil {
 		t.Fatalf("openStore() = %v, %v; want nil store and an error", db, err)
@@ -146,7 +146,7 @@ func TestOpenStore_InvalidDatabaseURL_ReturnsHintWithoutRetryingOrLeakingURL(t *
 			t.Parallel()
 			started := time.Now()
 
-			_, _, err := openStore(context.Background(), envWith(tt.url), time.Minute)
+			_, _, err := openStore(context.Background(), envWith(tt.url), time.Minute, slog.Default())
 
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("openStore() error = %v, want it to contain %q", err, tt.want)
@@ -166,7 +166,7 @@ func TestOpenStore_MigrationFails_ReturnsErrorAndNoRepository(t *testing.T) {
 	dsn := pg.NewDatabase(t)
 	tamperWithAppliedMigration(t, dsn)
 
-	db, _, err := openStore(context.Background(), envWith(dsn), 5*time.Second)
+	db, _, err := openStore(context.Background(), envWith(dsn), 5*time.Second, slog.Default())
 
 	if err == nil || db != nil {
 		t.Fatalf("openStore() = %v, %v; want nil store and an error", db, err)

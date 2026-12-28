@@ -167,7 +167,7 @@ func sendDocumented(t *testing.T, h http.Handler, method, path string, headers m
 func TestNewHandler_ListUsers_StoreFails_Returns500WithoutDetail(t *testing.T) {
 	t.Parallel()
 	issuer := testsupport.NewIssuer(t)
-	db, closeStore, err := openStore(context.Background(), envWith(pg.NewDatabase(t)), 5*time.Second)
+	db, closeStore, err := openStore(context.Background(), envWith(pg.NewDatabase(t)), 5*time.Second, slog.Default())
 	if err != nil {
 		t.Fatalf("openStore: %v", err)
 	}

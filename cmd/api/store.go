@@ -39,8 +39,8 @@ type postgresStore struct {
 // retries the first connection for up to window, and applies each context's migrations; any
 // failure is an error and there is no fallback, so a misconfigured deployment stops instead of
 // silently losing data on restart. getenv also supplies the slow acquire threshold, read by
-// slowAcquireThreshold.
-func openStore(ctx context.Context, getenv func(string) string, window time.Duration) (store, func(), error) {
+// slowAcquireThreshold, and logger receives the pool's warnings.
+func openStore(ctx context.Context, getenv func(string) string, window time.Duration, logger *slog.Logger) (store, func(), error) {
 	url := getenv("DATABASE_URL")
 	if url == "" {
 		return nil, nil, errors.New("reading DATABASE_URL: DATABASE_URL is required; set it to a postgres:// connection URL")
@@ -51,7 +51,7 @@ func openStore(ctx context.Context, getenv func(string) string, window time.Dura
 		return nil, nil, err
 	}
 
-	pool, err := connectPool(ctx, url, window, queryTracer{logger: slog.Default(), slowAcquire: slowAcquire})
+	pool, err := connectPool(ctx, url, window, queryTracer{logger: logger, slowAcquire: slowAcquire})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -74,7 +74,7 @@ func connectPool(ctx context.Context, url string, window time.Duration, tracer q
 		return nil, fmt.Errorf("opening database pool: %w", err)
 	}
 
-	err = retryWithBackoff(ctx, window, initialBackoff, pool.Ping)
+	err = retryWithBackoff(duringStartup(ctx), window, initialBackoff, pool.Ping)
 	if err != nil {
 		pool.Close()
 		return nil, fmt.Errorf("connecting to the database: %w", err)
@@ -103,7 +103,7 @@ func migratePool(ctx context.Context, pool *pgxpool.Pool) error {
 	db := stdlib.OpenDBFromPool(pool)
 	defer closeSQL(db)
 
-	ctx, cancel := context.WithTimeout(ctx, migrationTimeout)
+	ctx, cancel := context.WithTimeout(duringStartup(ctx), migrationTimeout)
 	defer cancel()
 	slog.Info("applying database migrations")
 
