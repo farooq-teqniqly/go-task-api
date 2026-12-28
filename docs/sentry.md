@@ -57,6 +57,50 @@ Request bodies, query strings, cookies and credential headers are not sent. Ever
 log is, including error strings, and so are request paths, which contain task ids. Keep titles, email addresses,
 tokens and connection strings out of log messages and errors.
 
+## Set up
+
+To send events from your machine you need the DSN in `.env`. Steps 1 and 3 are enough; the CLI
+is optional.
+
+1. Get access to the `teqniqly` organization on [sentry.io](https://sentry.io/). An existing
+   member invites you.
+
+2. Optionally, install the [Sentry CLI](https://cli.sentry.dev/) and sign in. Sign-in opens a
+   browser.
+
+   ```sh
+   curl -fsSL https://cli.sentry.dev/install | bash
+   ```
+
+   ```powershell
+   irm https://cli.sentry.dev/install.ps1 | iex
+   ```
+
+   Open a new terminal, so that `sentry` is on your `PATH`, then:
+
+   ```sh
+   sentry auth login
+   sentry auth status
+   ```
+
+3. Copy the DSN from the project's **Settings** > **Client Keys (DSN)**, or print it with
+   `sentry dsn list teqniqly/go-task-api`. Add it to `.env`, which Git ignores:
+
+   ```sh
+   SENTRY_DSN=<the DSN>
+   SENTRY_ENVIRONMENT=development
+   ```
+
+Then [see your first issue](#see-your-first-issue) to check that events arrive.
+
+### Recreate the project
+
+The project exists already. To set it up again, or in another organization:
+
+1. Create it: `sentry project create teqniqly/go-task-api:go --team teqniqly`. The output
+   shows the new DSN.
+2. Connect the repository, as in [Source lines in stack traces](#source-lines-in-stack-traces).
+
 ## Configuration
 
 | Variable | Default | Meaning |
@@ -64,20 +108,34 @@ tokens and connection strings out of log messages and errors.
 | `SENTRY_DSN` | empty (off) | Where to send events. In Sentry: the project's **Settings** > **Client Keys (DSN)** |
 | `SENTRY_ENVIRONMENT` | `development` | Environment name on every event |
 | `SENTRY_TRACES_SAMPLE_RATE` | 1 in `development`, otherwise 0.1 | Share of requests traced, from 0 to 1 |
-| `SENTRY_RELEASE` | the Git commit, when built from a checkout | Release name on every event; set it for the image, which is built without Git data |
+| `SENTRY_RELEASE` | `git describe` of the checkout, when built from one | Release name on every event; set it for the image, which is built without Git data |
 
 A sample rate that is not a number from 0 to 1 stops the API at startup. Sampling applies to
 traces only: every error is sent.
 
-The compose `api` profile reads these from `.env`. `go run` does not read `.env`, so export
-them in your shell.
+The compose `api` profile reads these from `.env`. `go run` does not read `.env`, so set
+them in your shell; [See your first issue](#see-your-first-issue) shows how.
 
 ## See your first issue
 
-This makes a real fault without editing code, by taking the database away. It needs
-`podman compose up -d` and `.env`, as in [Running the API](developer-onboarding.md#running-the-api).
+This makes a real fault without editing code, by taking the database away. It needs a `.env`
+copied from `.env.example`, with `SENTRY_DSN` set.
 
-1. Start the API with Sentry on, accepting test accounts:
+Each step is shown for Bash (Git Bash on Windows) and for PowerShell 7. The API reads only real
+environment variables, so each terminal loads `.env` first. In Bash, `set -a` exports every
+variable that `. ./.env` assigns, and `set +a` turns that off again. PowerShell has no
+equivalent, so the commands below read the file line by line, taking each value literally.
+
+1. Start Postgres and Keycloak, in either shell:
+
+   ```sh
+   podman compose up -d
+   ```
+
+   Keycloak takes a little longer than the command does. It is ready when
+   `http://localhost:8081/realms/go-task-api-test` answers in a browser.
+
+2. Start the API with Sentry on, accepting test accounts:
 
    ```sh
    set -a; . ./.env; set +a
@@ -86,7 +144,18 @@ This makes a real fault without editing code, by taking the database away. It ne
    go run ./cmd/api
    ```
 
-2. In a second terminal, get a token and make one request that works:
+   ```powershell
+   Get-Content .env | Where-Object { $_ -match '^\s*[^#\s][^=]*=' } | ForEach-Object {
+       $name, $value = $_ -split '=', 2
+       Set-Item "env:$($name.Trim())" $value
+   }
+   $env:OIDC_ISSUER = 'http://localhost:8081/realms/go-task-api-test'
+   $port = $env:POSTGRES_PORT ?? '5432'
+   $env:DATABASE_URL = "postgres://$($env:POSTGRES_USER):$($env:POSTGRES_PASSWORD)@localhost:$port/$($env:POSTGRES_DB)?sslmode=disable"
+   go run ./cmd/api
+   ```
+
+3. In a second terminal, get a token and make one request that works:
 
    ```sh
    set -a; . ./.env; set +a
@@ -96,11 +165,28 @@ This makes a real fault without editing code, by taking the database away. It ne
    curl -i -H "Authorization: Bearer $TOKEN" localhost:8080/tasks
    ```
 
-3. Stop the database, repeat the request, and start the database again:
+   ```powershell
+   Get-Content .env | Where-Object { $_ -match '^\s*[^#\s][^=]*=' } | ForEach-Object {
+       $name, $value = $_ -split '=', 2
+       Set-Item "env:$($name.Trim())" $value
+   }
+   $TOKEN = (Invoke-RestMethod -Method Post `
+       -Uri http://localhost:8081/realms/go-task-api-test/protocol/openid-connect/token `
+       -Body @{ grant_type = 'client_credentials'; client_id = 'test-subscriber-a'; client_secret = $env:KEYCLOAK_TEST_CLIENT_SECRET }).access_token
+   curl.exe -i -H "Authorization: Bearer $TOKEN" localhost:8080/tasks
+   ```
+
+4. Stop the database, repeat the request, and start the database again:
 
    ```sh
    podman compose stop db
    curl -i -H "Authorization: Bearer $TOKEN" localhost:8080/tasks
+   podman compose start db
+   ```
+
+   ```powershell
+   podman compose stop db
+   curl.exe -i -H "Authorization: Bearer $TOKEN" localhost:8080/tasks
    podman compose start db
    ```
 
@@ -125,6 +211,29 @@ Open the project's [Issues](https://teqniqly.sentry.io/issues/) page and select 
 
 When you have dealt with an issue, **Resolve** it. If it happens again, Sentry reopens it as a
 regression. **Archive** one that you have decided to ignore.
+
+## Source lines in stack traces
+
+Sentry reads the code from GitHub. This is set up once per project:
+
+1. In **Settings** > **Integrations** > **GitHub**, install the integration and grant it this
+   repository.
+2. In the project's **General Settings**, find **Connected Repositories**, click **Connect
+   repository**, and enter:
+
+| Field | Value |
+|---|---|
+| Repository | `farooq-teqniqly/go-task-api` |
+| Branch | `main` |
+| Stack trace prefix | `C:/src/my/go-task-api/` |
+| Repository prefix | empty |
+
+A frame's file path comes from the machine that built the API, so this mapping covers runs
+from that directory. A clone elsewhere needs its own path. The image is built with `-trimpath`
+and will need one too ([#96](https://github.com/farooq-teqniqly/go-task-api/issues/96)).
+
+The code shown is what is on GitHub. If you run changes that are not pushed, line numbers can
+be off.
 
 ## From the command line
 
@@ -164,8 +273,6 @@ Tests do not reach Sentry: they use the SDK's in-memory transport.
 
 - [#96](https://github.com/farooq-teqniqly/go-task-api/issues/96): the kind deployment does
   not send to Sentry.
-- [#97](https://github.com/farooq-teqniqly/go-task-api/issues/97): stack traces show no source
-  lines.
 - [#98](https://github.com/farooq-teqniqly/go-task-api/issues/98): database queries are not
   traced.
 - [#99](https://github.com/farooq-teqniqly/go-task-api/issues/99): alerts have not been set up
