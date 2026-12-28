@@ -988,3 +988,30 @@ func TestTaskHandler_List_OwnerQuery_ReturnsStatus(t *testing.T) {
 		})
 	}
 }
+
+// Not parallel: it swaps the process-wide default logger.
+func TestTaskHandler_AuditFailureOnCancelledRequest_LogsActionAndTaskAtError(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	id := domain.NewTaskID()
+	repo := &failingRepository{TaskRepository: newPostgresRepo(t), deleteErr: &domain.AuditError{
+		Action: domain.DeleteAction, TaskID: id, Err: context.Canceled,
+	}}
+	taskHandler, err := taskhttp.NewTaskHandler(repo, knownUsers{}, func() time.Time { return fixedNow })
+	if err != nil {
+		t.Fatalf("NewTaskHandler() error = %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	req := asCaller(t, httptest.NewRequestWithContext(ctx, http.MethodDelete, "/tasks/"+id.String(), nil), ownerA)
+
+	taskHandler.Routes().ServeHTTP(httptest.NewRecorder(), req)
+
+	for _, want := range []string{"level=ERROR", "action=delete", "task_id=" + id.String()} {
+		if !strings.Contains(logs.String(), want) {
+			t.Errorf("logs = %q, want them to contain %q", logs.String(), want)
+		}
+	}
+}

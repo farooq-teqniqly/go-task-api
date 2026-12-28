@@ -113,10 +113,7 @@ func TestNewHandler_AuditEntryCannotBeWritten_Returns500AndChangesNothing(t *tes
 			var logs bytes.Buffer
 			logger := newLogger(&logs, slog.LevelInfo)
 			h := handlerOverPostgres(t, dsn, issuer, logger)
-			id, _ := createTask(t, h, token)
-			if tt.completed {
-				send(h, http.MethodPost, "/tasks/"+id+"/complete", bearer(token), "")
-			}
+			id := createTaskInState(t, h, token, tt.completed)
 			before := send(h, http.MethodGet, "/tasks", bearer(token), "").body
 			exec(t, dsn, "ALTER TABLE task_management.audit_entries ADD CONSTRAINT refuse CHECK (false) NOT VALID")
 			// A new task's id is not known in advance, so only its prefix is looked for.
@@ -136,15 +133,31 @@ func TestNewHandler_AuditEntryCannotBeWritten_Returns500AndChangesNothing(t *tes
 			if after := send(h, http.MethodGet, "/tasks", bearer(token), "").body; after != before {
 				t.Errorf("tasks = %s, want them unchanged: %s", after, before)
 			}
-			for _, want := range []string{"level=ERROR", "action=" + tt.action, wantTask} {
-				if !strings.Contains(logs.String(), want) {
-					t.Errorf("logs = %s, want them to contain %q", logs.String(), want)
-				}
-			}
-			if strings.Contains(logs.String(), "@example.com") {
-				t.Errorf("logs = %s, want no email address", logs.String())
-			}
+			assertAuditFailureLogged(t, logs.String(), "action="+tt.action, wantTask)
 		})
+	}
+}
+
+// createTaskInState creates a task and returns its id, having completed it if asked.
+func createTaskInState(t *testing.T, h http.Handler, token string, completed bool) string {
+	t.Helper()
+	id, _ := createTask(t, h, token)
+	if completed {
+		send(h, http.MethodPost, "/tasks/"+id+"/complete", bearer(token), "")
+	}
+
+	return id
+}
+
+func assertAuditFailureLogged(t *testing.T, logs string, attributes ...string) {
+	t.Helper()
+	for _, want := range append(attributes, "level=ERROR") {
+		if !strings.Contains(logs, want) {
+			t.Errorf("logs = %s, want them to contain %q", logs, want)
+		}
+	}
+	if strings.Contains(logs, "@example.com") {
+		t.Errorf("logs = %s, want no email address", logs)
 	}
 }
 
