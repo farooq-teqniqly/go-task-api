@@ -66,6 +66,7 @@ bruno/                           Bruno collection: end-to-end tests against a ru
 cmd/api/                         composition root; the only place concrete types are wired
 compose.yaml                     dev Postgres and Keycloak, plus the API image (`api` profile) and pgAdmin (`tools` profile)
 docs/adr/                        decision records
+docs/agents/                     issue tracker, label and domain doc settings for the skills
 docs/specs/                      designs agreed before implementation
 GLOSSARY-MAP.md                  domain terms: points to each context's GLOSSARY.md
 deploy/                          kind cluster config and Kubernetes manifests: API, Postgres, optional pgAdmin (see running-in-kind.md)

@@ -81,3 +81,17 @@ a changed hook or tooling step, a new way to build/run/test, a changed conventio
   staged. Treat it as a prompt to check, not as proof either way: it cannot tell whether
   a doc is accurate, and it stays silent about changes it does not recognize.
 - If nothing needs updating, say so in the commit summary rather than skipping the check.
+
+## Agent skills
+
+### Issue tracker
+
+GitHub Issues, read and written through `gh api`. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five default labels. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Multi-context: `GLOSSARY-MAP.md` and root `docs/adr/`. See `docs/agents/domain.md`.
