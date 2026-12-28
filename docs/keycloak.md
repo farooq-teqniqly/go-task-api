@@ -50,7 +50,7 @@ Copy the new Keycloak settings from [`.env.example`](../.env.example) into `.env
 podman compose up -d
 ```
 
-The admin console is <http://localhost:8081/admin>; sign in as `admin` with
+The admin console is at <http://localhost:8081>; sign in as `admin` with
 `KEYCLOAK_ADMIN_PASSWORD`. Keycloak keeps its data in the `keycloak` database on the dev
 Postgres, so users survive restarts and are lost with `podman compose down -v`. It runs in
 development mode over plain HTTP, published on loopback only.
