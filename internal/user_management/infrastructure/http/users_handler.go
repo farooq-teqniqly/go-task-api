@@ -1,9 +1,7 @@
 package http
 
 import (
-	"context"
 	"encoding/json"
-	"errors"
 	"log/slog"
 	nethttp "net/http"
 
@@ -68,7 +66,11 @@ func (h *UsersHandler) list(w nethttp.ResponseWriter, r *nethttp.Request) {
 
 	users, err := h.users.ListUsers(r.Context())
 	if err != nil {
-		listFailed(w, r, err)
+		if answeredCancelled(w, r, slog.Default(), err) {
+			return
+		}
+		slog.ErrorContext(r.Context(), "listing users failed", "error", err)
+		problem.Write(w, r, nethttp.StatusInternalServerError, problem.InternalDetail)
 		return
 	}
 
@@ -81,16 +83,4 @@ func (h *UsersHandler) list(w nethttp.ResponseWriter, r *nethttp.Request) {
 	if err := json.NewEncoder(w).Encode(out); err != nil {
 		slog.WarnContext(r.Context(), "writing response body", "error", err)
 	}
-}
-
-// listFailed answers a list that the store could not serve. A client that went away ends the
-// query too, and that is not a fault of the server.
-func listFailed(w nethttp.ResponseWriter, r *nethttp.Request, err error) {
-	if errors.Is(err, context.Canceled) && errors.Is(r.Context().Err(), context.Canceled) {
-		slog.InfoContext(r.Context(), "request cancelled", "method", r.Method, "path", r.URL.Path)
-		problem.Write(w, r, nethttp.StatusServiceUnavailable, "the request was cancelled")
-		return
-	}
-	slog.ErrorContext(r.Context(), "listing users failed", "error", err)
-	problem.Write(w, r, nethttp.StatusInternalServerError, problem.InternalDetail)
 }

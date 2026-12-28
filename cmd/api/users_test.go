@@ -35,26 +35,36 @@ func TestNewHandler_ListUsers_AnswersByRole(t *testing.T) {
 	admin := tokenFor(t, issuer, "root", "administrator")
 	_, graceID := createTask(t, h, grace)
 	_, adminID := createTask(t, h, admin)
-
-	refused := send(h, http.MethodGet, "/users", bearer(grace), "")
-	listed := send(h, http.MethodGet, "/users", bearer(admin), "")
-
-	assertDocumented(t, h, "/users", bearer(grace))
-	assertDocumented(t, h, "/users", bearer(admin))
-
-	if refused.status != http.StatusForbidden {
-		t.Errorf("subscriber status = %d, want 403; body = %s", refused.status, refused.body)
+	tests := []struct {
+		name, token string
+		status      int
+		users       []listedUser
+	}{
+		{"subscriber", grace, http.StatusForbidden, nil},
+		{"administrator", admin, http.StatusOK,
+			[]listedUser{{graceID, "grace@example.com"}, {adminID, "root@example.com"}}},
 	}
-	if listed.status != http.StatusOK {
-		t.Fatalf("administrator status = %d, want 200; body = %s", listed.status, listed.body)
-	}
-	var users []listedUser
-	if err := json.Unmarshal([]byte(listed.body), &users); err != nil {
-		t.Fatalf("decoding %q: %v", listed.body, err)
-	}
-	want := []listedUser{{graceID, "grace@example.com"}, {adminID, "root@example.com"}}
-	if !slices.Equal(users, want) {
-		t.Errorf("users = %v, want %v", users, want)
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := sendDocumented(t, h, http.MethodGet, "/users", bearer(tt.token), "")
+
+			if got.status != tt.status {
+				t.Fatalf("status = %d, want %d; body = %s", got.status, tt.status, got.body)
+			}
+			if tt.status != http.StatusOK {
+				return
+			}
+			var users []listedUser
+			if err := json.Unmarshal([]byte(got.body), &users); err != nil {
+				t.Fatalf("decoding %q: %v", got.body, err)
+			}
+			if !slices.Equal(users, tt.users) {
+				t.Errorf("users = %v, want %v", users, tt.users)
+			}
+		})
 	}
 }
 
@@ -91,7 +101,7 @@ func TestNewHandler_CreateTaskForAnOwner_AnswersByRole(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			got := send(h, http.MethodPost, "/tasks", bearer(tt.token), `{"title":"theirs"`+tt.owner+`}`)
+			got := sendDocumented(t, h, http.MethodPost, "/tasks", bearer(tt.token), `{"title":"theirs"`+tt.owner+`}`)
 
 			if got.status != tt.status {
 				t.Fatalf("status = %d, want %d; body = %s", got.status, tt.status, got.body)
@@ -112,8 +122,9 @@ func TestNewHandler_CreateTaskForAnOwner_AnswersByRole(t *testing.T) {
 	}
 }
 
-// assertDocumented checks a GET of path against the OpenAPI document that h serves.
-func assertDocumented(t *testing.T, h http.Handler, path string, headers map[string]string) {
+// sendDocumented is send, and also checks the response against the OpenAPI document that h
+// serves.
+func sendDocumented(t *testing.T, h http.Handler, method, path string, headers map[string]string, body string) apiResponse {
 	t.Helper()
 
 	served := send(h, http.MethodGet, "/openapi.yaml", nil, "")
@@ -125,17 +136,18 @@ func assertDocumented(t *testing.T, h http.Handler, path string, headers map[str
 	if err != nil {
 		t.Fatalf("building a router: %v", err)
 	}
-	req := httptest.NewRequest(http.MethodGet, path, nil)
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
 	for name, value := range headers {
 		req.Header.Set(name, value)
 	}
 	route, params, err := router.FindRoute(req)
 	if err != nil {
-		t.Fatalf("GET %s is not documented: %v", path, err)
+		t.Fatalf("%s %s is not documented: %v", method, path, err)
 	}
 	rec := httptest.NewRecorder()
 	requestid.Middleware(h).ServeHTTP(rec, req)
 
+	// kin-openapi's IncludeResponseStatus makes an undocumented status a failure.
 	response := &openapi3filter.ResponseValidationInput{
 		RequestValidationInput: &openapi3filter.RequestValidationInput{Request: req, PathParams: params, Route: route},
 		Status:                 rec.Code,
@@ -144,8 +156,10 @@ func assertDocumented(t *testing.T, h http.Handler, path string, headers map[str
 	}
 	response.SetBodyBytes(rec.Body.Bytes())
 	if err := openapi3filter.ValidateResponse(context.Background(), response); err != nil {
-		t.Errorf("GET %s: %d response does not match the document: %v", path, rec.Code, err)
+		t.Errorf("%s %s: %d response does not match the document: %v", method, path, rec.Code, err)
 	}
+
+	return apiResponse{status: rec.Code, body: rec.Body.String()}
 }
 
 // Sign-in records the caller before the list is read, so only a failure of the read itself
@@ -153,18 +167,19 @@ func assertDocumented(t *testing.T, h http.Handler, path string, headers map[str
 func TestNewHandler_ListUsers_StoreFails_Returns500WithoutDetail(t *testing.T) {
 	t.Parallel()
 	issuer := testsupport.NewIssuer(t)
-	url := pg.NewDatabase(t)
-	db, closeStore, err := openStore(context.Background(), envWith(url), 5*time.Second)
+	db, closeStore, err := openStore(context.Background(), envWith(pg.NewDatabase(t)), 5*time.Second)
 	if err != nil {
 		t.Fatalf("openStore: %v", err)
 	}
 	t.Cleanup(closeStore)
-	h, err := newHandler(testNow, failingUserList{db}, userhttp.Config{Issuer: issuer.URL, Audience: audience, KeysURL: issuer.KeysURL}, slog.Default())
+	cfg := userhttp.Config{Issuer: issuer.URL, Audience: audience, KeysURL: issuer.KeysURL}
+	h, err := newHandler(testNow, failingUserList{db}, cfg, slog.Default())
 	if err != nil {
 		t.Fatalf("newHandler: %v", err)
 	}
+	admin := tokenFor(t, issuer, "root", "administrator")
 
-	got := send(h, http.MethodGet, "/users", bearer(tokenFor(t, issuer, "root", "administrator")), "")
+	got := sendDocumented(t, h, http.MethodGet, "/users", bearer(admin), "")
 
 	if got.status != http.StatusInternalServerError || strings.Contains(got.body, "broken") {
 		t.Errorf("response = %d %s, want a generic 500", got.status, got.body)

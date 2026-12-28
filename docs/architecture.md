@@ -81,7 +81,7 @@ main ──> http adapter ──> domain <── postgres adapter
 Compared with the book's classic layered architecture (presentation, business,
 persistence, database), there is **no separate service or application layer**: a handler
 loads a task through the repository, calls a domain behavior such as `Complete`, and saves
-it. With six endpoints and no cross-aggregate workflows, a service layer would only pass
+it. With a handful of endpoints and no cross-aggregate workflows, a service layer would only pass
 calls through. In the book's terms the business logic lives in the domain layer and the
 handler plays both presentation and a thin application role.
 
@@ -99,7 +99,7 @@ deliberately does not, and where the choice shows up.
 | Characteristic | How the architecture supports it |
 |----------------|----------------------------------|
 | **Testability** | The domain has no I/O, so it is tested directly. Handlers take a repository interface and a clock function (`now func() time.Time`), so tests fix time and use a real Postgres in a container. `run` in `main.go` takes a listener and a context, so the whole server is started and stopped in a test. Bruno tests exercise a running API end to end. |
-| **Security** | Every task route needs a Keycloak bearer token, and the server binds to loopback by default because there is no TLS; `guardHost` rejects DNS-rebinding requests with 421 there and when `REQUIRE_LOOPBACK_HOST` is set, as the container image does. Server timeouts are set explicitly, request bodies are capped (`maxBodyBytes`), and responses are marked `no-store` and `nosniff`. Every read and delete takes a scope, which is the caller's own tasks unless they are an administrator, and a task outside it looks the same as a missing one (404). Unexpected errors reach the client only as a generic 500. |
+| **Security** | Every task route and `GET /users`, which only an administrator may call, need a Keycloak bearer token, and the server binds to loopback by default because there is no TLS; `guardHost` rejects DNS-rebinding requests with 421 there and when `REQUIRE_LOOPBACK_HOST` is set, as the container image does. Server timeouts are set explicitly, request bodies are capped (`maxBodyBytes`), and responses are marked `no-store` and `nosniff`. Every read and delete takes a scope, which is the caller's own tasks unless they are an administrator, and a task outside it looks the same as a missing one (404). Unexpected errors reach the client only as a generic 500. |
 | **Reliability** | Value objects validate in their constructors, so an invalid title or id never reaches the domain. `Complete` and `Reopen` are idempotent, so a retried request is safe. State lives in Postgres, so it survives a restart; tests run with the race detector. Shutdown is graceful: in-flight requests finish before the process exits. |
 | **Agility (maintainability)** | Bounded contexts and the repository port limit how far a change spreads. Replacing the store means adding one adapter and changing one line in the composition root. |
 | **Learnability** | The project is a learning vehicle for a C#/.NET developer. Code comments and docs relate Go idioms to their .NET equivalents, and the docs explain why, not only what. |

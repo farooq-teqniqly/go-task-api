@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/farooq-teqniqly/go-task-api/internal/task_management/domain"
 	userdomain "github.com/farooq-teqniqly/go-task-api/internal/user_management/domain"
@@ -18,8 +19,12 @@ func (d userDirectory) IsKnown(ctx context.Context, id domain.OwnerID) (bool, er
 	}
 	userID, err := userdomain.ParseUserID(id.String())
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("translating the owner id: %w", err)
+	}
+	known, err := d.users.UserExists(ctx, userID)
+	if err != nil {
+		return false, fmt.Errorf("asking user management: %w", err)
 	}
 
-	return d.users.UserExists(ctx, userID)
+	return known, nil
 }

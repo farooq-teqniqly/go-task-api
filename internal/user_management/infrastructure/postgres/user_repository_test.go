@@ -324,13 +324,20 @@ func TestUserRepository_Record_UnchangedSighting_LeavesTheRowAlone(t *testing.T)
 	}
 }
 
+func TestUserRepository_ListUsers_NoUsers_ReturnsNone(t *testing.T) {
+	t.Parallel()
+	repo := postgres.NewUserRepository(openPool(t))
+
+	users, err := repo.ListUsers(context.Background())
+
+	if err != nil || len(users) != 0 {
+		t.Errorf("ListUsers = %v, %v; want none", users, err)
+	}
+}
+
 func TestUserRepository_ListUsers_RecordedUsers_AreOrderedByEmail(t *testing.T) {
 	t.Parallel()
 	repo := postgres.NewUserRepository(openPool(t))
-	empty, err := repo.ListUsers(context.Background())
-	if err != nil || len(empty) != 0 {
-		t.Fatalf("ListUsers on no users = %v, %v; want none", empty, err)
-	}
 	zed := mustRecord(t, repo, mustIdentity(t, issuer, "z"), mustEmail(t, "zed@example.com"))
 	ada := mustRecord(t, repo, mustIdentity(t, issuer, "a"), mustEmail(t, address))
 
@@ -372,20 +379,40 @@ func TestUserRepository_Reads_UnusableStore_ReturnError(t *testing.T) {
 	t.Parallel()
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
-	closed := openPool(t)
-	closed.Close()
-	repo := postgres.NewUserRepository(closed)
-
-	_, listErr := repo.ListUsers(context.Background())
-	_, existsErr := repo.UserExists(context.Background(), domain.NewUserID())
-	_, canceledListErr := repo.ListUsers(canceled)
-	_, canceledExistsErr := repo.UserExists(canceled, domain.NewUserID())
-
-	if listErr == nil || existsErr == nil {
-		t.Errorf("errors on a closed pool = %v and %v, want both", listErr, existsErr)
+	list := func(ctx context.Context, repo *postgres.UserRepository) error {
+		_, err := repo.ListUsers(ctx)
+		return err
 	}
-	if !errors.Is(canceledListErr, context.Canceled) || !errors.Is(canceledExistsErr, context.Canceled) {
-		t.Errorf("errors on a canceled context = %v and %v, want context.Canceled", canceledListErr, canceledExistsErr)
+	exists := func(ctx context.Context, repo *postgres.UserRepository) error {
+		_, err := repo.UserExists(ctx, domain.NewUserID())
+		return err
+	}
+	tests := map[string]struct {
+		ctx    context.Context
+		closed bool
+		read   func(context.Context, *postgres.UserRepository) error
+		want   string
+	}{
+		"list, closed pool":        {context.Background(), true, list, "listing users: closed pool"},
+		"exists, closed pool":      {context.Background(), true, exists, "looking up user: closed pool"},
+		"list, canceled context":   {canceled, false, list, context.Canceled.Error()},
+		"exists, canceled context": {canceled, false, exists, context.Canceled.Error()},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			pool := openPool(t)
+			if tt.closed {
+				pool.Close()
+			}
+
+			err := tt.read(tt.ctx, postgres.NewUserRepository(pool))
+
+			if err == nil || err.Error() != tt.want {
+				t.Errorf("error = %v, want %q", err, tt.want)
+			}
+		})
 	}
 }
 
