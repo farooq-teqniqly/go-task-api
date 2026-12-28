@@ -151,7 +151,9 @@ from the task handlers are RFC 9457 `application/problem+json` responses; an unk
 unsupported method gets the router's plain-text 404 or 405. Every response is sent with
 `Cache-Control: no-store`. Timestamps are RFC 3339 in UTC with up to nine fractional-second
 digits (trailing zeros are dropped), so compare them as times, not as strings. `DATABASE_URL` is
-required, because Postgres is the only store; see [Using Postgres](#using-postgres). For how a request flows through the code, see the
+required, because Postgres is the only store; see [Using Postgres](#using-postgres). A long or
+failed wait for a database connection is logged at `warn`; `DB_SLOW_ACQUIRE_THRESHOLD` sets how long
+is [too long](sentry.md#slow-and-failed-connection-acquires). For how a request flows through the code, see the
 [request pipeline](request-pipeline.md).
 
 [`openapi.yaml`](../internal/openapi/openapi.yaml) describes the routes, their bodies, and

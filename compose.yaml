@@ -87,6 +87,7 @@ services:
       SENTRY_DSN: ${SENTRY_DSN:-}
       SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-development}
       SENTRY_TRACES_SAMPLE_RATE: ${SENTRY_TRACES_SAMPLE_RATE:-}
+      DB_SLOW_ACQUIRE_THRESHOLD: ${DB_SLOW_ACQUIRE_THRESHOLD:-}
       DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}?sslmode=disable
       # The issuer is the address in the tokens, as a browser on the host reaches Keycloak; the
       # keys are fetched over the compose network. API_REALM picks the realm, for both.

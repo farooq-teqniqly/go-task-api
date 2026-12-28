@@ -61,8 +61,33 @@ attributes appear under **log** on the event.
 A span carries `db.system` as `postgresql`, and never the argument values or the database's
 error text, which can hold titles and email addresses. The SQL text is sent as written, so
 pass every value as an argument and do not build it into the statement. Time spent waiting for
-a free connection has no span of its own. Queries outside a request, such as the migrations at
+a free connection has no span of its own; a long or failed wait is
+[logged](#slow-and-failed-connection-acquires). Queries outside a request, such as the migrations at
 startup, are not traced.
+
+### Slow and failed connection acquires
+
+The API warns when a caller waits at least `DB_SLOW_ACQUIRE_THRESHOLD` for a connection from the
+pool, or gets none, so a pool running short shows up next to the requests it delayed. Being at
+`warn`, it is a log and not an issue. It is written to stderr whether or not Sentry is on.
+
+| Message | When |
+|---|---|
+| `slow connection pool acquire` | The connection arrived after the threshold |
+| `connection pool acquire failed` | No connection arrived |
+
+Each carries `wait_ms`, `acquired_conns` and `max_conns` (the pool's state when the wait ended),
+and the `request_id` when a request was waiting. The error's text is left out, because it can
+name the database host and user. A request that its client cancels before the threshold writes
+nothing; canceled later, it warns as a failed acquire.
+
+A slow acquire does not always mean the pool is full: the wait includes opening a new
+connection when the pool needs one. Compare `acquired_conns` with `max_conns`. While the
+database is unreachable, each attempt to reach it also warns as a failed acquire.
+
+`DB_SLOW_ACQUIRE_THRESHOLD` is a duration from `25ms` (the default) to `100ms`. Any other value
+stops the API at startup. It applies with Sentry off too; the compose `api` profile reads it
+from `.env`.
 
 ### Data that leaves the machine
 
@@ -281,7 +306,8 @@ context imports Sentry.
 - `run` adds `sentryMiddleware` to the [request pipeline](request-pipeline.md). It traces the
   request and reports a panic.
 - `openStore` gives the connection pool [`queryTracer`](../cmd/api/query_tracer.go), which adds
-  the query spans. A new query needs nothing.
+  the query spans and [logs slow and failed acquires](../cmd/api/acquire_tracer.go). A new query
+  needs nothing.
 - `newHandler` puts `sentryUser` just inside sign-in, to set the user id on the request's
   trace and events.
 - `main` waits up to two seconds for queued events before the process exits.

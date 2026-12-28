@@ -38,14 +38,20 @@ type postgresStore struct {
 // Postgres is the only store: DATABASE_URL must be set, or it is an error. It opens a pool,
 // retries the first connection for up to window, and applies each context's migrations; any
 // failure is an error and there is no fallback, so a misconfigured deployment stops instead of
-// silently losing data on restart.
+// silently losing data on restart. getenv also supplies the slow acquire threshold, read by
+// slowAcquireThreshold.
 func openStore(ctx context.Context, getenv func(string) string, window time.Duration) (store, func(), error) {
 	url := getenv("DATABASE_URL")
 	if url == "" {
 		return nil, nil, errors.New("reading DATABASE_URL: DATABASE_URL is required; set it to a postgres:// connection URL")
 	}
 
-	pool, err := connectPool(ctx, url, window)
+	slowAcquire, err := slowAcquireThreshold(getenv)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	pool, err := connectPool(ctx, url, window, queryTracer{logger: slog.Default(), slowAcquire: slowAcquire})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -57,12 +63,12 @@ func openStore(ctx context.Context, getenv func(string) string, window time.Dura
 	return postgresStore{postgres.NewTaskRepository(pool), userpostgres.NewUserRepository(pool)}, pool.Close, nil
 }
 
-func connectPool(ctx context.Context, url string, window time.Duration) (*pgxpool.Pool, error) {
+func connectPool(ctx context.Context, url string, window time.Duration, tracer queryTracer) (*pgxpool.Pool, error) {
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
 		return nil, invalidURLError(url)
 	}
-	cfg.ConnConfig.Tracer = queryTracer{}
+	cfg.ConnConfig.Tracer = tracer
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("opening database pool: %w", err)
