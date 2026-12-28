@@ -14,8 +14,7 @@ deliberately differs from what a C# developer would expect.
 ## Layout
 
 Bounded contexts live under `internal/<context>/` (`task_management`, `user_management`), each
-split into `domain/`, `infrastructure/http/`, `infrastructure/postgres/` (task_management) and
-`infrastructure/in_memory/` (only `user_management`). `cmd/api/main.go` is the composition root
+split into `domain/`, `infrastructure/http/` and `infrastructure/postgres/`. `cmd/api/main.go` is the composition root
 and the only place that wires concrete types. The package map and the rules behind it are in
 [`docs/architecture.md`](docs/architecture.md) and the tree in
 [`docs/developer-onboarding.md`](docs/developer-onboarding.md).
@@ -29,8 +28,8 @@ Not obvious from the code:
 - `internal/shared_kernel/` holds technical building blocks, never domain concepts. Keep it
   small: a type that belongs to one context lives in that context.
 - Ids are `PREFIX-BODY` (`shared_kernel/domainid`); each context defines its own typed id. `TASK`
-  is in use. `USER` is reserved for `user_management`, and `task_management`'s `OwnerID` parses
-  it today ahead of that context's `UserID`, which must use the same prefix.
+  and `USER` (`user_management`'s `UserID`) are in use. `task_management`'s `OwnerID` parses
+  `USER` ids itself rather than import that context, so keep the two formats in step.
 - `requestid`, `accesslog`, and `safeheaders` are wired once, in `run`, so a new route needs none of
   them; see [`docs/request-pipeline.md`](docs/request-pipeline.md).
 - `go test ./...` and the `pre-push` hook need a container runtime, because the tests start a
@@ -45,7 +44,7 @@ Not obvious from the code:
 ## Project-specific rules
 
 - Module path: `github.com/farooq-teqniqly/go-task-api`.
-- Postgres is the only store for `task_management`: `DATABASE_URL` is required and startup fails without it.
+- Postgres is the only store. `DATABASE_URL` is required and startup fails without it.
   Repository interfaces in `domain/` are the seam
   to it. Do not leak storage types through them.
 - Hooks live in `.githooks/` and are activated with `git config core.hooksPath .githooks`.

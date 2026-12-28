@@ -74,7 +74,6 @@ deploy/keycloak/                 Keycloak realm files and kind manifests (see ke
 internal/<context>/
   domain/                        entities, value objects, repository interfaces
   infrastructure/http/           handlers and request/response DTOs
-  infrastructure/in_memory/      in-memory stubs (only user_management has one)
   infrastructure/postgres/       Postgres repository and the context's SQL migrations
 internal/openapi/                hand-written OpenAPI description of the HTTP API, and serving it
 internal/archtest/               tests that enforce import rules and the image pins
@@ -92,12 +91,13 @@ Current bounded contexts: `task_management` and `user_management`. Dependencies 
 inward: `infrastructure` imports `domain`, never the reverse. A context must not import
 another context's `domain` package directly.
 
-Underscores in package names (`task_management`, `in_memory`) are intentional. See
+Underscores in package names (`task_management`, `user_management`) are intentional. See
 `CLAUDE-baseline.md`.
 
 The `task_management` context is implemented end to end: domain, Postgres repository,
 and HTTP handler, wired in `cmd/api/main.go`. `shared_kernel/domainid`, `requestid`, `accesslog` and `safeheaders` are implemented and
-tested too. The `user_management` files are still placeholders and are not wired in.
+tested too. `user_management` has its domain and Postgres repository, which records who has
+signed in; `cmd/api` does not wire it in yet, so the running API does not create its schema.
 
 For the architecture behind this layout (its style, the characteristics it favors, and the
 rules and guidelines that keep it in shape), see [Architecture](architecture.md).

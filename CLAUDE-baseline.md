@@ -41,7 +41,7 @@ Version-controlled in `.githooks/`, activated via `core.hooksPath`.
 
 - Package names are lowercase and not plural. **Underscores are allowed** in package names
   (this repo's choice, following James Hensley's *Domain-Driven Design with Golang*), so
-  `in_memory` and `task_management` are valid package names and match their directories.
+  `user_management` and `task_management` are valid package names and match their directories.
   This departs from Effective Go, which prefers single-word names; do not "fix" it. Keep
   the package name equal to its directory name, except `cmd/*` entry points, which must be
   `package main`.

@@ -25,6 +25,8 @@ authentication, no roles, and no record of who did what.
 
 - `user_management` stores issuer, subject, `USER-` id and latest email, created on the user's
   first request ([ADR 0004](../adr/0004-api-owns-user-ids.md)). Roles are not stored.
+- Every user has an email, service accounts included. One without a valid email address is not
+  allowed.
 - `task_management` defines its own caller type (user id and role), filled in by `cmd/api`, so
   neither context imports the other.
 
@@ -62,8 +64,7 @@ A missing or invalid token is 401.
 
 - A Postgres table owned by `task_management`, with no audit API
   ([ADR 0005](../adr/0005-audit-in-the-task-transaction.md)).
-- Each entry records the actor's user id, email (service account username when there is no
-  email), action, task, task owner, time and outcome.
+- Each entry records the actor's user id, email, action, task, task owner, time and outcome.
 - Outcomes are success, refused and not found. The caller sees 404 both for a missing task and
   for another user's task, while the audit tells them apart.
 - Reads are recorded, with one entry per list request.
