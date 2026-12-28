@@ -208,9 +208,6 @@ Open the project's [Issues](https://teqniqly.sentry.io/issues/) page and select 
 - **Stack trace** ends at the line that logged the error, or that panicked. Go errors carry no
   stack of their own, so this is where the error was reported, not where it was created. Wrap
   errors with context as they travel up, and the message tells you the rest.
-  In the released image, which is built with `-trimpath`, the trace instead ends with two frames
-  in `cmd/api/sentry.go`; the line that logged the error is further down
-  ([#103](https://github.com/farooq-teqniqly/go-task-api/issues/103)).
 - **log** holds the message and attributes, including `request_id`. Search the logs for that id
   to see everything the request did.
 - **Trace** shows the request's duration and status.

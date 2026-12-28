@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -167,8 +168,39 @@ func TestSentryOptions_Events_PointAtTheCodeThatFailed(t *testing.T) {
 			if len(frames) == 0 {
 				t.Fatal("no stack trace captured")
 			}
-			if last := frames[len(frames)-1]; !strings.HasSuffix(last.AbsPath, "sentry_test.go") {
-				t.Errorf("last frame is %s in %s", last.Function, last.AbsPath)
+			if last := frames[len(frames)-1]; !strings.HasSuffix(cmp.Or(last.AbsPath, last.Filename), "sentry_test.go") {
+				t.Errorf("last frame is %s in %s", last.Function, cmp.Or(last.AbsPath, last.Filename))
+			}
+		})
+	}
+}
+
+// A binary built with -trimpath, as the image is, sets only Filename on its frames.
+func TestSentryOptions_LoggingFrames_AreTrimmed(t *testing.T) {
+	t.Parallel()
+
+	const path = "github.com/farooq-teqniqly/go-task-api/cmd/api/sentry.go"
+	tests := []struct {
+		name  string
+		frame sentry.Frame
+	}{
+		{name: "absolute path", frame: sentry.Frame{Module: "main", AbsPath: "/src/cmd/api/sentry.go"}},
+		{name: "trimmed path", frame: sentry.Frame{Module: "main", Filename: path}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			options, _, _, err := sentryOptions(func(string) string { return "" })
+			if err != nil {
+				t.Fatalf("sentryOptions: %v", err)
+			}
+			caller := sentry.Frame{Module: "main", Function: "caller"}
+			event := &sentry.Event{Exception: []sentry.Exception{{Stacktrace: &sentry.Stacktrace{Frames: []sentry.Frame{caller, tt.frame}}}}}
+
+			frames := options.BeforeSend(event, nil).Exception[0].Stacktrace.Frames
+
+			if len(frames) != 1 || frames[0].Function != caller.Function {
+				t.Errorf("got frames %+v, want only the caller", frames)
 			}
 		})
 	}
