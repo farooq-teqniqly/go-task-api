@@ -17,6 +17,8 @@ import (
 	"github.com/getsentry/sentry-go"
 	sentryhttp "github.com/getsentry/sentry-go/http"
 	sentryslog "github.com/getsentry/sentry-go/slog"
+
+	userhttp "github.com/farooq-teqniqly/go-task-api/internal/user_management/infrastructure/http"
 )
 
 const (
@@ -132,6 +134,19 @@ func transactionName(name string) string {
 // caller as before.
 func sentryMiddleware(next http.Handler) http.Handler {
 	return sentryhttp.New(sentryhttp.Options{Repanic: true}).Handle(next)
+}
+
+// sentryUser puts the signed-in user's id on the request's Sentry hub, so that its trace and
+// any panic say who made it. Only the id is set, never the email. It does nothing without a
+// user or a hub, so put it inside sign-in.
+func sentryUser(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		user, signedIn := userhttp.UserFromContext(r.Context())
+		if hub := sentry.GetHubFromContext(r.Context()); signedIn && hub != nil {
+			hub.Scope().SetUser(sentry.User{ID: user.ID.String()})
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // sentryHandlers returns the log handlers that send to Sentry: one for structured logs, at

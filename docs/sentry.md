@@ -57,6 +57,11 @@ Request bodies, query strings, cookies and credential headers are not sent. Ever
 log is, including error strings, and so are request paths, which contain task ids. Keep titles, email addresses,
 tokens and connection strings out of log messages and errors.
 
+The traces and events of a signed-in request also carry the caller's `USER-...` id, and no
+email, username or IP address. It is the API's own id, so use it to filter by user or to count
+the users an issue affects. A request rejected at sign-in, or one whose user could not be
+recorded, has none.
+
 ## Set up
 
 To send events from your machine you need the DSN in `.env`. Steps 1 and 3 are enough; the CLI
@@ -262,6 +267,8 @@ context imports Sentry.
   handler does not raise them.
 - `run` adds `sentryMiddleware` to the [request pipeline](request-pipeline.md). It traces the
   request and reports a panic.
+- `newHandler` puts `sentryUser` just inside sign-in, to set the user id on the request's
+  trace and events.
 - `main` waits up to two seconds for queued events before the process exits.
 - Trace names have the task id replaced with `{id}`, and logging frames are cut from stack
   traces.
