@@ -98,12 +98,13 @@ func TestNewHandler_AuditEntryCannotBeWritten_Returns500AndChangesNothing(t *tes
 		name, method, suffix, body string
 		completed                  bool
 		action                     string
+		onTask                     bool
 	}{
-		{"create", http.MethodPost, "", `{"title":"another"}`, false, "create"},
-		{"complete", http.MethodPost, "/complete", "", false, "complete"},
-		{"complete a done task", http.MethodPost, "/complete", "", true, "complete"},
-		{"reopen", http.MethodPost, "/reopen", "", true, "reopen"},
-		{"delete", http.MethodDelete, "", "", false, "delete"},
+		{"create", http.MethodPost, "", `{"title":"another"}`, false, "create", false},
+		{"complete", http.MethodPost, "/complete", "", false, "complete", true},
+		{"complete a done task", http.MethodPost, "/complete", "", true, "complete", true},
+		{"reopen", http.MethodPost, "/reopen", "", true, "reopen", true},
+		{"delete", http.MethodDelete, "", "", false, "delete", true},
 	}
 
 	for _, tt := range tests {
@@ -118,9 +119,10 @@ func TestNewHandler_AuditEntryCannotBeWritten_Returns500AndChangesNothing(t *tes
 			}
 			before := send(h, http.MethodGet, "/tasks", bearer(token), "").body
 			exec(t, dsn, "ALTER TABLE task_management.audit_entries ADD CONSTRAINT refuse CHECK (false) NOT VALID")
-			path := "/tasks"
-			if tt.name != "create" {
-				path += "/" + id + tt.suffix
+			// A new task's id is not known in advance, so only its prefix is looked for.
+			path, wantTask := "/tasks", "task_id=TASK-"
+			if tt.onTask {
+				path, wantTask = "/tasks/"+id+tt.suffix, "task_id="+id
 			}
 			previous := slog.Default()
 			t.Cleanup(func() { slog.SetDefault(previous) })
@@ -133,10 +135,6 @@ func TestNewHandler_AuditEntryCannotBeWritten_Returns500AndChangesNothing(t *tes
 			}
 			if after := send(h, http.MethodGet, "/tasks", bearer(token), "").body; after != before {
 				t.Errorf("tasks = %s, want them unchanged: %s", after, before)
-			}
-			wantTask := "task_id=" + id
-			if tt.name == "create" {
-				wantTask = "task_id=TASK-"
 			}
 			for _, want := range []string{"level=ERROR", "action=" + tt.action, wantTask} {
 				if !strings.Contains(logs.String(), want) {

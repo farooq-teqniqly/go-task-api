@@ -71,15 +71,26 @@ func (r *TaskRepository) Save(ctx context.Context, task *domain.Task, attempt do
 }
 
 // RecordAttempt audits an attempt that left task as it was. It returns domain.ErrTaskRequired
-// if task is nil or has no id.
+// if task is nil or has no id, and domain.ErrTaskNotFound if the task has been deleted since
+// it was read, so that no success is recorded after its deletion.
 func (r *TaskRepository) RecordAttempt(ctx context.Context, task *domain.Task, attempt domain.Attempt) error {
 	if err := checkWrite(ctx, task, attempt); err != nil {
 		return err
 	}
 
-	return r.audited(ctx, task.ID(), attempt, func(pgx.Tx) (string, error) {
-		return task.OwnerID().String(), nil
+	return r.audited(ctx, task.ID(), attempt, func(tx pgx.Tx) (string, error) {
+		return task.OwnerID().String(), holdTask(ctx, tx, task)
 	})
+}
+
+// holdTask checks that task is still stored, and keeps it from being deleted until tx ends.
+func holdTask(ctx context.Context, tx pgx.Tx, task *domain.Task) error {
+	tag, err := tx.Exec(ctx, "SELECT 1 FROM "+Schema+".tasks WHERE id = $1 AND owner_id = $2 FOR SHARE",
+		task.ID().String(), task.OwnerID().String())
+	if err != nil {
+		return fmt.Errorf("checking task %s: %w", task.ID(), err)
+	}
+	return requireOneRow(tag)
 }
 
 func updateTask(ctx context.Context, tx pgx.Tx, task *domain.Task) error {
@@ -97,11 +108,8 @@ func updateTask(ctx context.Context, tx pgx.Tx, task *domain.Task) error {
 // domain.ErrOwnerIDRequired if scope names no owner and domain.ErrTaskNotFound if there is no
 // such task.
 func (r *TaskRepository) Delete(ctx context.Context, scope domain.Scope, id domain.TaskID, attempt domain.Attempt) error {
-	if err := ctx.Err(); err != nil {
+	if err := checkAttempt(ctx, attempt); err != nil {
 		return err
-	}
-	if attempt.IsZero() {
-		return domain.ErrAttemptRequired
 	}
 	condition, args, err := within(scope, id.String())
 	if err != nil {
@@ -192,7 +200,18 @@ func within(scope domain.Scope, args ...any) (string, []any, error) {
 	}
 }
 
-// checkWrite rejects a write before it touches storage.
+// checkAttempt rejects a write before it touches storage.
+func checkAttempt(ctx context.Context, attempt domain.Attempt) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if attempt.IsZero() {
+		return domain.ErrAttemptRequired
+	}
+	return nil
+}
+
+// checkWrite is checkAttempt for a write that is given its task.
 func checkWrite(ctx context.Context, task *domain.Task, attempt domain.Attempt) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -200,10 +219,7 @@ func checkWrite(ctx context.Context, task *domain.Task, attempt domain.Attempt) 
 	if task == nil || task.ID().IsZero() {
 		return domain.ErrTaskRequired
 	}
-	if attempt.IsZero() {
-		return domain.ErrAttemptRequired
-	}
-	return nil
+	return checkAttempt(ctx, attempt)
 }
 
 func requireOneRow(tag pgconn.CommandTag) error {

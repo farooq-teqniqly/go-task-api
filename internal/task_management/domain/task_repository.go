@@ -51,6 +51,7 @@ type TaskRepository interface {
 	// there is none.
 	Delete(ctx context.Context, scope Scope, id TaskID, attempt Attempt) error
 	// RecordAttempt records an attempt that left task as it was, such as completing a done
-	// task. It returns ErrTaskRequired if task is nil or has no id.
+	// task. It returns ErrTaskRequired if task is nil or has no id, and ErrTaskNotFound if the
+	// task is no longer stored.
 	RecordAttempt(ctx context.Context, task *Task, attempt Attempt) error
 }

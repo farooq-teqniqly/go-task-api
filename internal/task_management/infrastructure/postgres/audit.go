@@ -18,7 +18,7 @@ func (r *TaskRepository) audited(ctx context.Context, id domain.TaskID, attempt 
 ) error {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
-		return fmt.Errorf("beginning a transaction for task %s: %w", id, err)
+		return &domain.AuditError{Action: attempt.Action(), TaskID: id, Err: fmt.Errorf("beginning a transaction: %w", err)}
 	}
 	// The error is ignored: after a commit there is nothing to roll back, and otherwise the
 	// error already being returned is the one that matters.

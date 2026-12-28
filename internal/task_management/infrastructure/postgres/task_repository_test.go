@@ -840,6 +840,10 @@ func TestTaskRepository_FailedChange_WritesNoAuditEntry(t *testing.T) {
 			call: func(t *testing.T, repo *postgres.TaskRepository, _ *domain.Task) error {
 				return repo.Save(ctx, newTask(t, ownerA, "Never added"), anAttempt)
 			}},
+		{name: "RecordAttempt on a task deleted since it was read", want: domain.ErrTaskNotFound,
+			call: func(t *testing.T, repo *postgres.TaskRepository, _ *domain.Task) error {
+				return repo.RecordAttempt(ctx, newTask(t, ownerA, "Already gone"), anAttempt)
+			}},
 		{name: "Delete of a missing task", want: domain.ErrTaskNotFound,
 			call: func(_ *testing.T, repo *postgres.TaskRepository, _ *domain.Task) error {
 				return repo.Delete(ctx, domain.EveryOwner{}, domain.NewTaskID(), anAttempt)
@@ -866,5 +870,20 @@ func TestTaskRepository_FailedChange_WritesNoAuditEntry(t *testing.T) {
 				t.Errorf("audit entries = %d, want only the one for the first Add", entries)
 			}
 		})
+	}
+}
+
+func TestTaskRepository_NoTransaction_ReturnsAuditError(t *testing.T) {
+	t.Parallel()
+	pool := openPool(t)
+	repo := postgres.NewTaskRepository(pool)
+	task := newTask(t, ownerA, "Buy milk")
+	pool.Close()
+
+	err := repo.Add(context.Background(), task, anAttempt)
+
+	var auditErr *domain.AuditError
+	if !errors.As(err, &auditErr) || auditErr.TaskID != task.ID() || auditErr.Action != anAttempt.Action() {
+		t.Errorf("Add() error = %v, want an *AuditError naming the attempt and task", err)
 	}
 }

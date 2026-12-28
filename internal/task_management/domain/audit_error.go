@@ -2,8 +2,9 @@ package domain
 
 import "fmt"
 
-// AuditError is the failure to write an audit entry. The change it was written with has not
-// happened either.
+// AuditError is the failure to write an audit entry. The change it was written with shares its
+// transaction, so neither is stored without the other. If the failure is a commit whose answer
+// was lost, both may have been stored.
 type AuditError struct {
 	Action Action
 	TaskID TaskID
