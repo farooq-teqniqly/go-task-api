@@ -24,7 +24,7 @@ until you see the whole path.
 | `guardHost` | On a loopback listener, or with `REQUIRE_LOOPBACK_HOST`, rejects a foreign `Host` header | `TestGuardHost_...`, `TestRun_...` |
 | `newServer` | Sets the server's timeouts | `TestNewServer_...` |
 | `authConfig` | Reads `OIDC_ISSUER` and `OIDC_KEYS_URL` | `TestAuthConfig_...` |
-| `newHandler` | Wires the store, sign-in, handler, routes, `/readyz` check and OpenAPI document (the composition root) | `TestNewHandler_...` |
+| `newHandler` | Wires the store, sign-in, `sentryUser`, handler, routes, `/readyz` check and OpenAPI document (the composition root) | `TestNewHandler_...` |
 
 ```mermaid
 sequenceDiagram
@@ -39,7 +39,7 @@ sequenceDiagram
     serve->>serve: signal.NotifyContext (Ctrl+C or SIGTERM cancels ctx)
     serve->>serve: requireLoopbackHost, openStore (DATABASE_URL is required)
     serve->>newHandler: newHandler(time.Now, store, authConfig, logger)
-    Note over newHandler: NewTaskHandler(repo, now)<br/>Routes(): the ServeMux, behind SignIn.Require and taskCaller<br/>ReadinessHandler.Mount and openapi.Mount wrap the routes
+    Note over newHandler: NewTaskHandler(repo, now)<br/>Routes(): the ServeMux, behind SignIn.Require, sentryUser and taskCaller<br/>ReadinessHandler.Mount and openapi.Mount wrap the routes
     newHandler-->>serve: http.Handler
     serve->>serve: listenAddr (BIND_HOST, PORT), net.Listen
     serve->>run: run(ctx, listener, handler, logger, requireHost)
@@ -59,7 +59,8 @@ and sign-in: they answer `/openapi.yaml` and `/readyz` themselves and pass every
 on, so they are left out of the diagram. `/readyz` pings the database with a 2-second bound and
 answers 200 with no body, or a 503 problem through `problem.Write`; it needs no token.
 Everything else goes through `SignIn.Require`, which verifies the token and records the user.
-`UsersHandler.Mount` then answers `/users`, and passes the rest to
+`sentryUser` then gives [Sentry](sentry.md) the user id, and
+`UsersHandler.Mount` answers `/users`, and passes the rest to
 `taskCaller` in `cmd/api`, which hands the user to `task_management` as its own `Caller`. Every
 task route then has the same shape: read the caller, parse the input, call the domain, call the
 repository, write a response.
@@ -88,7 +89,7 @@ sequenceDiagram
     Note over Log,Mux: guardHost (loopback listener or REQUIRE_LOOPBACK_HOST) answers a foreign Host with 421
     Log->>SignIn: ServeHTTP(w, r)
     SignIn->>SignIn: verify the token (401, 403 or 503 end here), record the user, add user_id to the logs
-    SignIn->>Mux: taskCaller, then ServeHTTP(w, r)
+    SignIn->>Mux: sentryUser and taskCaller, then ServeHTTP(w, r)
     alt no route matches
         Mux-->>Client: 404 or 405 as text/plain (handler never runs)
     else route matches

@@ -170,9 +170,9 @@ type store interface {
 
 // newHandler is the composition root, like service registration in Program.cs. It passes the
 // store and the clock to the task handler, puts sign-in in front of its routes and the user
-// list, and returns them plus the OpenAPI document and the /readyz check, which need no token.
-// cfg says which tokens to accept and logger receives what sign-in reports. It does the wiring
-// and nothing else, so a test can build the same object graph that production uses.
+// list, has sentryUser name the signed-in user to Sentry, and returns them plus the OpenAPI
+// document and the /readyz check, which need no token. cfg says which tokens to accept and
+// logger receives what sign-in reports. It does the wiring and nothing else, so a test can build the same object graph that production uses.
 func newHandler(now func() time.Time, db store, cfg userhttp.Config, logger *slog.Logger) (http.Handler, error) {
 	tasks, err := taskhttp.NewTaskHandler(db, userDirectory{users: db}, now)
 	if err != nil {
@@ -192,7 +192,7 @@ func newHandler(now func() time.Time, db store, cfg userhttp.Config, logger *slo
 		return nil, fmt.Errorf("creating users handler: %w", err)
 	}
 
-	return openapi.Mount(ready.Mount(signIn.Require(users.Mount(taskCaller(logger, tasks.Routes()))))), nil
+	return openapi.Mount(ready.Mount(signIn.Require(sentryUser(users.Mount(taskCaller(logger, tasks.Routes())))))), nil
 }
 
 // newServer returns the HTTP server for handler. A zero http.Server has no timeouts, unlike
