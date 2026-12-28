@@ -493,7 +493,9 @@ components:
           schema:
             $ref: "#/components/schemas/Problem"
     InternalServerError:
-      description: An unexpected failure. The body does not say what failed.
+      description: |
+        An unexpected failure. The body does not say what failed. Every access to a task is
+        audited, so an audit entry that cannot be written is one, on a read too.
       content:
         application/problem+json:
           schema:

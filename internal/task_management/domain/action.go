@@ -15,6 +15,10 @@ const (
 	ReopenAction
 	// DeleteAction removes a task.
 	DeleteAction
+	// GetAction reads one task.
+	GetAction
+	// ListAction reads the tasks in a scope.
+	ListAction
 )
 
 // String returns the action name in lowercase, or Action(n) for an unknown value.
@@ -28,9 +32,13 @@ func (a Action) String() string {
 		return "reopen"
 	case DeleteAction:
 		return "delete"
+	case GetAction:
+		return "get"
+	case ListAction:
+		return "list"
 	}
 
 	return "Action(" + strconv.Itoa(int(a)) + ")"
 }
 
-func (a Action) isKnown() bool { return a >= CreateAction && a <= DeleteAction }
+func (a Action) isKnown() bool { return a >= CreateAction && a <= ListAction }

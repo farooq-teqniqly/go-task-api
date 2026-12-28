@@ -88,24 +88,24 @@ func (h *TaskHandler) create(w nethttp.ResponseWriter, r *nethttp.Request) {
 		return
 	}
 
-	owner, err := h.ownerFor(r.Context(), caller, req.OwnerID)
-	if err != nil {
-		fail(w, r, err)
-		return
-	}
-
 	now := h.now()
-	task, err := domain.NewTask(title, owner, now)
-	if err != nil {
-		fail(w, r, err)
-		return
-	}
 	attempt, err := domain.NewAttempt(caller, domain.CreateAction, now)
 	if err != nil {
 		fail(w, r, err)
 		return
 	}
 
+	owner, err := h.ownerFor(r.Context(), req.OwnerID, attempt)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+
+	task, err := domain.NewTask(title, owner, now)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
 	if err := h.repo.Add(r.Context(), task, attempt); err != nil {
 		fail(w, r, err)
 		return
@@ -117,7 +117,8 @@ func (h *TaskHandler) create(w nethttp.ResponseWriter, r *nethttp.Request) {
 
 // get serves GET /tasks/{id}. It returns 200 with the task, 400 if the id is malformed, 401 or
 // 403 if sign-in refuses the caller, 404 if there is no such task or a subscriber does not own
-// it, 500 on an unexpected failure, and 503 if the token cannot be checked.
+// it, 500 on an unexpected failure, including an audit entry that cannot be written, and 503
+// if the token cannot be checked.
 func (h *TaskHandler) get(w nethttp.ResponseWriter, r *nethttp.Request) {
 	caller, id, err := callerAndTaskID(r)
 	if err != nil {
@@ -125,7 +126,13 @@ func (h *TaskHandler) get(w nethttp.ResponseWriter, r *nethttp.Request) {
 		return
 	}
 
-	task, err := h.repo.GetByID(r.Context(), caller.Scope(), id)
+	attempt, err := domain.NewAttempt(caller, domain.GetAction, h.now())
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+
+	task, err := h.repo.GetByID(r.Context(), caller.Scope(), id, attempt)
 	if err != nil {
 		fail(w, r, err)
 		return
@@ -138,16 +145,26 @@ func (h *TaskHandler) get(w nethttp.ResponseWriter, r *nethttp.Request) {
 // if there are none: every task for an administrator, the caller's own for a subscriber, and
 // only the named owner's with ?owner=. It returns 400 if the query string or owner is
 // malformed, owner is repeated or there is any other parameter, 401 or 403 if sign-in refuses the caller, 403 if a
-// subscriber names another owner, 500 on an unexpected failure, and 503 if the token cannot be
-// checked.
+// subscriber names another owner, 500 on an unexpected failure, including an audit entry that
+// cannot be written, and 503 if the token cannot be checked.
 func (h *TaskHandler) list(w nethttp.ResponseWriter, r *nethttp.Request) {
-	scope, err := listScope(r)
+	caller, err := callerFrom(r.Context())
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	attempt, err := domain.NewAttempt(caller, domain.ListAction, h.now())
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	scope, err := h.listScope(r.Context(), r.URL.RawQuery, attempt)
 	if err != nil {
 		fail(w, r, err)
 		return
 	}
 
-	tasks, err := h.repo.List(r.Context(), scope)
+	tasks, err := h.repo.List(r.Context(), scope, attempt)
 	if err != nil {
 		fail(w, r, err)
 		return
@@ -156,16 +173,13 @@ func (h *TaskHandler) list(w nethttp.ResponseWriter, r *nethttp.Request) {
 	writeJSON(w, r, nethttp.StatusOK, toTaskResponses(tasks))
 }
 
-// listScope returns which tasks a list request asks for. The query string is parsed here
+// listScope returns which tasks a list request asks for, auditing the refusal of an owner the
+// caller may not name. The query string is parsed here
 // because URL.Query drops what it cannot parse, and other parameter names are refused: either
 // would widen an administrator's filtered or misspelled request to every task.
-func listScope(r *nethttp.Request) (domain.Scope, error) {
-	caller, err := callerFrom(r.Context())
-	if err != nil {
-		return nil, err
-	}
-
-	query, err := url.ParseQuery(r.URL.RawQuery)
+func (h *TaskHandler) listScope(ctx context.Context, rawQuery string, attempt domain.Attempt) (domain.Scope, error) {
+	caller := attempt.By()
+	query, err := url.ParseQuery(rawQuery)
 	if err != nil {
 		return nil, errBadQuery
 	}
@@ -186,16 +200,27 @@ func listScope(r *nethttp.Request) (domain.Scope, error) {
 	}
 	scope, ok := caller.ScopeTo(owner)
 	if !ok {
-		return nil, errOwnerForbidden
+		return nil, h.refuseOwner(ctx, owner, attempt)
 	}
 
 	return scope, nil
 }
 
-// ownerFor returns who owns a task that caller creates: the caller if named is nil, and
-// otherwise the user it names. It returns errOwnerForbidden before looking the user up, so
-// that a subscriber cannot learn which ids are known.
-func (h *TaskHandler) ownerFor(ctx context.Context, caller domain.Caller, named *string) (domain.OwnerID, error) {
+// refuseOwner audits that attempt named an owner the caller may not, and returns
+// errOwnerForbidden, or the error that kept the entry from being written.
+func (h *TaskHandler) refuseOwner(ctx context.Context, owner domain.OwnerID, attempt domain.Attempt) error {
+	if err := h.repo.RecordRefusal(ctx, owner, attempt); err != nil {
+		return err
+	}
+
+	return errOwnerForbidden
+}
+
+// ownerFor returns who owns a task that the maker of attempt creates: themself if named is
+// nil, and otherwise the user it names. It refuses a name the caller may not use before
+// looking the user up, so that a subscriber cannot learn which ids are known.
+func (h *TaskHandler) ownerFor(ctx context.Context, named *string, attempt domain.Attempt) (domain.OwnerID, error) {
+	caller := attempt.By()
 	if named == nil {
 		return caller.ID(), nil
 	}
@@ -205,7 +230,7 @@ func (h *TaskHandler) ownerFor(ctx context.Context, caller domain.Caller, named 
 		return domain.OwnerID{}, err
 	}
 	if _, ok := caller.ScopeTo(owner); !ok {
-		return domain.OwnerID{}, errOwnerForbidden
+		return domain.OwnerID{}, h.refuseOwner(ctx, owner, attempt)
 	}
 	// The caller was recorded when they signed in, so there is nothing to look up.
 	if owner == caller.ID() {
@@ -253,14 +278,14 @@ func (h *TaskHandler) transition(action domain.Action, act func(*domain.Task, ti
 			return
 		}
 
-		task, err := h.repo.GetByID(r.Context(), caller.Scope(), id)
+		now := h.now()
+		attempt, err := domain.NewAttempt(caller, action, now)
 		if err != nil {
 			fail(w, r, err)
 			return
 		}
 
-		now := h.now()
-		attempt, err := domain.NewAttempt(caller, action, now)
+		task, err := h.repo.GetForChange(r.Context(), caller.Scope(), id, attempt)
 		if err != nil {
 			fail(w, r, err)
 			return

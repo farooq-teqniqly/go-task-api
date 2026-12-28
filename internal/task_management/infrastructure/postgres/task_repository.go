@@ -129,19 +129,58 @@ func (r *TaskRepository) Delete(ctx context.Context, scope domain.Scope, id doma
 	})
 }
 
-// GetByID returns the task in scope with the given id. It returns domain.ErrOwnerIDRequired if
-// scope names no owner and domain.ErrTaskNotFound if there is no such task.
-func (r *TaskRepository) GetByID(ctx context.Context, scope domain.Scope, id domain.TaskID) (*domain.Task, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	condition, args, err := within(scope, id.String())
+// GetByID returns the task in scope with the given id and audits attempt. It returns
+// domain.ErrOwnerIDRequired if scope names no owner and domain.ErrTaskNotFound if there is no
+// such task.
+func (r *TaskRepository) GetByID(ctx context.Context, scope domain.Scope, id domain.TaskID,
+	attempt domain.Attempt,
+) (*domain.Task, error) {
+	condition, args, err := readCondition(ctx, scope, attempt, id.String())
 	if err != nil {
 		return nil, err
 	}
 
-	row := r.pool.QueryRow(ctx, "SELECT "+columns+" FROM "+Schema+".tasks WHERE id = $1 AND "+condition, args...)
-	task, err := scanTask(row)
+	var task *domain.Task
+	err = r.audited(ctx, id, attempt, func(tx pgx.Tx) (string, error) {
+		var err error
+		if task, err = findTask(ctx, tx, id, condition, args); err != nil {
+			return "", err
+		}
+		return task.OwnerID().String(), nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return task, nil
+}
+
+// GetForChange returns the task in scope with the given id. It audits attempt only if there
+// is none: otherwise the write that follows does that. It returns domain.ErrOwnerIDRequired if scope names no owner
+// and domain.ErrTaskNotFound if there is no such task.
+func (r *TaskRepository) GetForChange(ctx context.Context, scope domain.Scope, id domain.TaskID,
+	attempt domain.Attempt,
+) (*domain.Task, error) {
+	condition, args, err := readCondition(ctx, scope, attempt, id.String())
+	if err != nil {
+		return nil, err
+	}
+
+	task, err := findTask(ctx, r.pool, id, condition, args)
+	if errors.Is(err, domain.ErrTaskNotFound) {
+		return nil, r.audited(ctx, id, attempt, func(pgx.Tx) (string, error) {
+			return "", domain.ErrTaskNotFound
+		})
+	}
+	return task, err
+}
+
+// querier is what a pool and a transaction share for reading one row.
+type querier interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+func findTask(ctx context.Context, db querier, id domain.TaskID, condition string, args []any) (*domain.Task, error) {
+	task, err := scanTask(db.QueryRow(ctx, "SELECT "+columns+" FROM "+Schema+".tasks WHERE id = $1 AND "+condition, args...))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, domain.ErrTaskNotFound
 	}
@@ -152,17 +191,31 @@ func (r *TaskRepository) GetByID(ctx context.Context, scope domain.Scope, id dom
 }
 
 // List returns the tasks in scope in the order they were added, or an empty slice if there are
-// none. It returns domain.ErrOwnerIDRequired if scope names no owner.
-func (r *TaskRepository) List(ctx context.Context, scope domain.Scope) ([]*domain.Task, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	condition, args, err := within(scope)
+// none, and audits attempt. It returns domain.ErrOwnerIDRequired if scope names no owner.
+func (r *TaskRepository) List(ctx context.Context, scope domain.Scope, attempt domain.Attempt) ([]*domain.Task, error) {
+	condition, args, err := readCondition(ctx, scope, attempt)
 	if err != nil {
 		return nil, err
 	}
+	var owner string
+	if single, ok := scope.(domain.SingleOwner); ok {
+		owner = single.Owner().String()
+	}
 
-	rows, err := r.pool.Query(ctx, "SELECT "+columns+" FROM "+Schema+".tasks WHERE "+condition+" ORDER BY seq", args...)
+	var tasks []*domain.Task
+	err = r.audited(ctx, domain.TaskID{}, attempt, func(tx pgx.Tx) (string, error) {
+		var err error
+		tasks, err = queryTasks(ctx, tx, condition, args)
+		return owner, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return tasks, nil
+}
+
+func queryTasks(ctx context.Context, tx pgx.Tx, condition string, args []any) ([]*domain.Task, error) {
+	rows, err := tx.Query(ctx, "SELECT "+columns+" FROM "+Schema+".tasks WHERE "+condition+" ORDER BY seq", args...)
 	if err != nil {
 		return nil, fmt.Errorf("listing tasks: %w", err)
 	}
@@ -180,6 +233,14 @@ func (r *TaskRepository) List(ctx context.Context, scope domain.Scope) ([]*domai
 		return nil, fmt.Errorf("listing tasks: %w", err)
 	}
 	return tasks, nil
+}
+
+// readCondition is checkAttempt and within, for a read.
+func readCondition(ctx context.Context, scope domain.Scope, attempt domain.Attempt, args ...any) (string, []any, error) {
+	if err := checkAttempt(ctx, attempt); err != nil {
+		return "", nil, err
+	}
+	return within(scope, args...)
 }
 
 // within returns the SQL condition that limits a statement to scope, and args with the
@@ -200,7 +261,7 @@ func within(scope domain.Scope, args ...any) (string, []any, error) {
 	}
 }
 
-// checkAttempt rejects a write before it touches storage.
+// checkAttempt rejects a call before it touches storage.
 func checkAttempt(ctx context.Context, attempt domain.Attempt) error {
 	if err := ctx.Err(); err != nil {
 		return err
