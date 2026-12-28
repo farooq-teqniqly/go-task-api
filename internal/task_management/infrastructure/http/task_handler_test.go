@@ -571,8 +571,10 @@ type overlappingRepository struct {
 	afterGet func()
 }
 
-func (r *overlappingRepository) GetByID(ctx context.Context, scope domain.Scope, id domain.TaskID) (*domain.Task, error) {
-	task, err := r.TaskRepository.GetByID(ctx, scope, id)
+func (r *overlappingRepository) GetForChange(ctx context.Context, scope domain.Scope, id domain.TaskID,
+	attempt domain.Attempt,
+) (*domain.Task, error) {
+	task, err := r.TaskRepository.GetForChange(ctx, scope, id, attempt)
 	if hook := r.afterGet; hook != nil {
 		r.afterGet = nil
 		hook()
@@ -635,11 +637,22 @@ func (r *failingRepository) Add(ctx context.Context, task *domain.Task, attempt 
 	return r.TaskRepository.Add(ctx, task, attempt)
 }
 
-func (r *failingRepository) GetByID(ctx context.Context, scope domain.Scope, id domain.TaskID) (*domain.Task, error) {
+func (r *failingRepository) GetByID(ctx context.Context, scope domain.Scope, id domain.TaskID,
+	attempt domain.Attempt,
+) (*domain.Task, error) {
 	if r.getErr != nil {
 		return nil, r.getErr
 	}
-	return r.TaskRepository.GetByID(ctx, scope, id)
+	return r.TaskRepository.GetByID(ctx, scope, id, attempt)
+}
+
+func (r *failingRepository) GetForChange(ctx context.Context, scope domain.Scope, id domain.TaskID,
+	attempt domain.Attempt,
+) (*domain.Task, error) {
+	if r.getErr != nil {
+		return nil, r.getErr
+	}
+	return r.TaskRepository.GetForChange(ctx, scope, id, attempt)
 }
 
 func (r *failingRepository) Delete(ctx context.Context, scope domain.Scope, id domain.TaskID, attempt domain.Attempt) error {
@@ -649,11 +662,11 @@ func (r *failingRepository) Delete(ctx context.Context, scope domain.Scope, id d
 	return r.TaskRepository.Delete(ctx, scope, id, attempt)
 }
 
-func (r *failingRepository) List(ctx context.Context, scope domain.Scope) ([]*domain.Task, error) {
+func (r *failingRepository) List(ctx context.Context, scope domain.Scope, attempt domain.Attempt) ([]*domain.Task, error) {
 	if r.listErr != nil {
 		return nil, r.listErr
 	}
-	return r.TaskRepository.List(ctx, scope)
+	return r.TaskRepository.List(ctx, scope, attempt)
 }
 
 func (r *failingRepository) Save(ctx context.Context, task *domain.Task, attempt domain.Attempt) error {

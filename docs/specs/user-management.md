@@ -1,7 +1,6 @@
 # User management: authentication, authorization and audit
 
-Status: agreed design; [delivery](#delivery) steps 1 to 3 are implemented, and step 4 for
-successful changes; reads, refusals and not-found lookups are not audited yet. Terms are defined in the
+Status: agreed design; all [delivery](#delivery) steps are implemented. Terms are defined in the
 [glossary map](../../GLOSSARY-MAP.md).
 
 ## Problem
@@ -71,6 +70,8 @@ A missing or invalid token is 401.
 - Outcomes are success, refused and not found. The caller sees 404 both for a missing task and
   for another user's task, while the audit tells them apart.
 - Reads are recorded, with one entry per list request.
+- An entry for a list, or for a refused create, names no task. One for a task that was not
+  found, or for a list of every task, names no owner.
 - Invalid input and `GET /users` are not recorded. Requests without a valid token, or with no
   role or both roles, are only logged: they never reach a task.
 

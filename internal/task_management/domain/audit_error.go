@@ -2,8 +2,9 @@ package domain
 
 import "fmt"
 
-// AuditError is the failure to write an audit entry. The change it was written with shares its
-// transaction, so neither is stored without the other. If the failure is a commit whose answer
+// AuditError is the failure to write an audit entry. The read or change it was written with
+// shares its transaction, so a change is not stored without it, and a read returns nothing. TaskID is zero for an entry that names
+// no task. If the failure is a commit whose answer
 // was lost, both may have been stored.
 type AuditError struct {
 	Action Action
@@ -13,6 +14,10 @@ type AuditError struct {
 
 // Error says which entry could not be written, and why.
 func (e *AuditError) Error() string {
+	if e.TaskID.IsZero() {
+		return fmt.Sprintf("auditing %s: %v", e.Action, e.Err)
+	}
+
 	return fmt.Sprintf("auditing %s of task %s: %v", e.Action, e.TaskID, e.Err)
 }
 

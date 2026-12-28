@@ -64,8 +64,11 @@ func fail(w nethttp.ResponseWriter, r *nethttp.Request, err error) {
 	// with its action and task: a commit whose answer was lost may have stored the change.
 	var auditErr *domain.AuditError
 	if errors.As(err, &auditErr) {
-		slog.ErrorContext(r.Context(), "writing the audit entry failed",
-			"action", auditErr.Action.String(), "task_id", auditErr.TaskID.String(), "error", auditErr.Err)
+		attributes := []any{"action", auditErr.Action.String(), "error", auditErr.Err}
+		if !auditErr.TaskID.IsZero() {
+			attributes = append(attributes, "task_id", auditErr.TaskID.String())
+		}
+		slog.ErrorContext(r.Context(), "writing the audit entry failed", attributes...)
 		problem.Write(w, r, nethttp.StatusInternalServerError, problem.InternalDetail)
 		return
 	}

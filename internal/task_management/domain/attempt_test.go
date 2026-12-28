@@ -29,7 +29,7 @@ func TestNewAttempt_Arguments_ReturnsAttemptOrError(t *testing.T) {
 		{"all given", caller, domain.DeleteAction, at, nil},
 		{"zero caller", domain.Caller{}, domain.DeleteAction, at, domain.ErrCallerRequired},
 		{"zero action", caller, 0, at, domain.ErrUnknownAction},
-		{"unknown action", caller, domain.DeleteAction + 1, at, domain.ErrUnknownAction},
+		{"unknown action", caller, domain.ListAction + 1, at, domain.ErrUnknownAction},
 		{"zero time", caller, domain.DeleteAction, time.Time{}, domain.ErrAttemptTimeRequired},
 	}
 
@@ -60,6 +60,8 @@ func TestAction_String_Value_ReturnsName(t *testing.T) {
 		{domain.CompleteAction, "complete"},
 		{domain.ReopenAction, "reopen"},
 		{domain.DeleteAction, "delete"},
+		{domain.GetAction, "get"},
+		{domain.ListAction, "list"},
 		{0, "Action(0)"},
 	}
 

@@ -12,7 +12,7 @@ The user a **Task** belongs to.
 _Avoid_: Creator, assignee
 
 **Attempt**:
-A user's try at an action on a **Task** at a given time. An **Audit entry** records it with its task and outcome.
+A user's try at an action on a **Task**, or at listing tasks, at a given time. An **Audit entry** records it with its task and outcome.
 
 **Audit entry**:
 A permanent record that a user attempted an action on a **Task**, or listed tasks, and whether it succeeded, was refused, or found nothing.
