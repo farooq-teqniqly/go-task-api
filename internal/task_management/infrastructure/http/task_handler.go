@@ -115,7 +115,7 @@ func (h *TaskHandler) get(w nethttp.ResponseWriter, r *nethttp.Request) {
 // list serves GET /tasks. It returns 200 with the tasks in creation order, or an empty array
 // if there are none: every task for an administrator, the caller's own for a subscriber, and
 // only the named owner's with ?owner=. It returns 400 if the query string or owner is
-// malformed or owner is repeated, 401 or 403 if sign-in refuses the caller, 403 if a
+// malformed, owner is repeated or there is any other parameter, 401 or 403 if sign-in refuses the caller, 403 if a
 // subscriber names another owner, 500 on an unexpected failure, and 503 if the token cannot be
 // checked.
 func (h *TaskHandler) list(w nethttp.ResponseWriter, r *nethttp.Request) {
@@ -135,8 +135,8 @@ func (h *TaskHandler) list(w nethttp.ResponseWriter, r *nethttp.Request) {
 }
 
 // listScope returns which tasks a list request asks for. The query string is parsed here
-// because URL.Query drops what it cannot parse, which would widen an administrator's filtered
-// list to every task.
+// because URL.Query drops what it cannot parse, and other parameter names are refused: either
+// would widen an administrator's filtered or misspelled request to every task.
 func listScope(r *nethttp.Request) (domain.Scope, error) {
 	caller, err := callerFrom(r.Context())
 	if err != nil {
@@ -148,6 +148,9 @@ func listScope(r *nethttp.Request) (domain.Scope, error) {
 		return nil, errBadQuery
 	}
 	named, ok := query["owner"]
+	if len(query) > 1 || (len(query) == 1 && !ok) {
+		return nil, errBadQuery
+	}
 	if !ok {
 		return caller.Scope(), nil
 	}

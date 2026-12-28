@@ -134,7 +134,8 @@ paths:
       summary: List tasks
       description: |
         An administrator gets every task, a subscriber their own. A query string that cannot
-        be parsed gets a 400.
+        be parsed, or that has any parameter but `owner`, gets a 400, so that a misspelled
+        filter is not ignored.
       parameters:
         - $ref: "#/components/parameters/Owner"
       responses:

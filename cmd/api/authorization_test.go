@@ -70,6 +70,9 @@ func TestNewHandler_ListTasks_AnswersByRole(t *testing.T) {
 		{"malformed owner", admin, "?owner=grace", http.StatusBadRequest, nil},
 		{"empty owner", admin, "?owner=", http.StatusBadRequest, nil},
 		{"owner named twice", ada, "?owner=" + adaID + "&owner=" + graceID, http.StatusBadRequest, nil},
+		{"filter name in another case", admin, "?Owner=" + graceID, http.StatusBadRequest, nil},
+		{"filter name misspelled", admin, "?owner_id=" + graceID, http.StatusBadRequest, nil},
+		{"unknown parameter beside owner", admin, "?owner=" + graceID + "&limit=1", http.StatusBadRequest, nil},
 		{"malformed query string", admin, "?owner=%zz", http.StatusBadRequest, nil},
 	}
 

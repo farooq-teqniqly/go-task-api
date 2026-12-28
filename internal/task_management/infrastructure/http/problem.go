@@ -19,8 +19,9 @@ var (
 	errBodyTooLarge = errors.New("request body is too large")
 	// errBodyTimeout marks a request body the client did not finish sending in time.
 	errBodyTimeout = errors.New("timed out reading the request body")
-	// errBadQuery marks a query string that cannot be parsed or repeats a parameter.
-	errBadQuery = errors.New("query string is malformed or names owner more than once")
+	// errBadQuery marks a query string that cannot be parsed, repeats owner or has another
+	// parameter.
+	errBadQuery = errors.New("query string may only name owner, once")
 	// errOwnerForbidden marks a subscriber naming an owner other than themself.
 	errOwnerForbidden = errors.New("only an administrator may name another owner")
 )
