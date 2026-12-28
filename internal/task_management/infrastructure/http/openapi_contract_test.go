@@ -151,7 +151,8 @@ func TestOpenAPI_Operations_DocumentExactlyTheRoutesAndStatuses(t *testing.T) {
 	want := map[string][]string{
 		"GET /openapi.yaml":         {"200"},
 		"GET /readyz":               {"200", "503"},
-		"POST /tasks":               {"201", "400", "401", "403", "408", "413", "500", "503"},
+		"GET /users":                {"200", "401", "403", "500", "503"},
+		"POST /tasks":               {"201", "400", "401", "403", "408", "413", "422", "500", "503"},
 		"GET /tasks":                {"200", "400", "401", "403", "500", "503"},
 		"GET /tasks/{id}":           {"200", "400", "401", "403", "404", "500", "503"},
 		"DELETE /tasks/{id}":        {"204", "400", "401", "403", "404", "500", "503"},
@@ -250,7 +251,7 @@ func TestContractChecked_ResponseOutsideTheSpec_ReportsFailure(t *testing.T) {
 // sharedResponseSchemas are the components that every response body must use. A response
 // only has to fit what the document says, so a document that says less always passes; the
 // contract tests that read the document directly pin what the responses cannot.
-var sharedResponseSchemas = []string{"Task", "Problem"}
+var sharedResponseSchemas = []string{"Task", "User", "Problem"}
 
 func TestOpenAPI_ResponseBodies_UseSharedSchemas(t *testing.T) {
 	t.Parallel()
@@ -346,6 +347,18 @@ func alternateCase(s string) string {
 	}
 
 	return string(mixed)
+}
+
+func TestOpenAPI_CreateTaskOwnerPattern_MatchesTheOwnerParameter(t *testing.T) {
+	t.Parallel()
+	components := mustLoadContract(t).doc.Components
+
+	body := components.Schemas["CreateTaskRequest"].Value.Properties["owner_id"].Value.Pattern
+	query := components.Parameters["Owner"].Value.Schema.Value.Pattern
+
+	if body != query {
+		t.Errorf("owner_id pattern = %q, want the owner parameter's %q", body, query)
+	}
 }
 
 // Only accepted requests are validated, and the handler tests send canonical ids, so they

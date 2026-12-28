@@ -24,6 +24,8 @@ var (
 	errBadQuery = errors.New("query string may only name owner, once")
 	// errOwnerForbidden marks a subscriber naming an owner other than themself.
 	errOwnerForbidden = errors.New("only an administrator may name another owner")
+	// errUnknownOwner marks a named owner who is not a known user.
+	errUnknownOwner = errors.New("owner is not a known user")
 )
 
 // problemRule maps one expected error to a response. The first rule an error matches wins.
@@ -40,6 +42,7 @@ var problemRules = []problemRule{
 	{domain.ErrTaskNotFound, nethttp.StatusNotFound, domain.ErrTaskNotFound.Error()},
 	{domain.ErrInvalidTaskID, nethttp.StatusBadRequest, domain.ErrInvalidTaskID.Error()},
 	{errOwnerForbidden, nethttp.StatusForbidden, errOwnerForbidden.Error()},
+	{errUnknownOwner, nethttp.StatusUnprocessableEntity, errUnknownOwner.Error()},
 	{errBadQuery, nethttp.StatusBadRequest, errBadQuery.Error()},
 	{domain.ErrInvalidOwnerID, nethttp.StatusBadRequest, domain.ErrInvalidOwnerID.Error()},
 	{errBadBody, nethttp.StatusBadRequest, errBadBody.Error()},

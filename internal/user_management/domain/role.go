@@ -32,6 +32,9 @@ func SelectRole(names []string) (Role, error) {
 	return Role{name: subscriberRole}, nil
 }
 
+// IsAdministrator reports whether r is the administrator role.
+func (r Role) IsAdministrator() bool { return r.name == administratorRole }
+
 // String returns the role's name.
 func (r Role) String() string { return r.name }
 

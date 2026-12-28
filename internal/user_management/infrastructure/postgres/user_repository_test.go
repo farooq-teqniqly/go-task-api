@@ -323,3 +323,84 @@ func TestUserRepository_Record_UnchangedSighting_LeavesTheRowAlone(t *testing.T)
 		t.Errorf("second sighting = %q with row version %s, want %q with %s", again, after, first, before)
 	}
 }
+
+func TestUserRepository_ListUsers_RecordedUsers_AreOrderedByEmail(t *testing.T) {
+	t.Parallel()
+	repo := postgres.NewUserRepository(openPool(t))
+	empty, err := repo.ListUsers(context.Background())
+	if err != nil || len(empty) != 0 {
+		t.Fatalf("ListUsers on no users = %v, %v; want none", empty, err)
+	}
+	zed := mustRecord(t, repo, mustIdentity(t, issuer, "z"), mustEmail(t, "zed@example.com"))
+	ada := mustRecord(t, repo, mustIdentity(t, issuer, "a"), mustEmail(t, address))
+
+	users, err := repo.ListUsers(context.Background())
+
+	if err != nil || len(users) != 2 || users[0].ID() != ada || users[1].ID() != zed || users[0].Email().String() != address {
+		t.Errorf("ListUsers = %v, %v; want %v then %v", users, err, ada, zed)
+	}
+}
+
+func TestUserRepository_UserExists_ID_ReportsWhetherItIsRecorded(t *testing.T) {
+	t.Parallel()
+	repo := postgres.NewUserRepository(openPool(t))
+	recorded := mustRecord(t, repo, mustIdentity(t, issuer, "abc"), mustEmail(t, address))
+	tests := map[string]struct {
+		id      domain.UserID
+		want    bool
+		wantErr error
+	}{
+		"recorded": {id: recorded, want: true},
+		"unknown":  {id: domain.NewUserID()},
+		"zero":     {wantErr: domain.ErrUserIDRequired},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := repo.UserExists(context.Background(), tt.id)
+
+			if got != tt.want || !errors.Is(err, tt.wantErr) {
+				t.Errorf("UserExists = %t, %v; want %t, %v", got, err, tt.want, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestUserRepository_Reads_UnusableStore_ReturnError(t *testing.T) {
+	t.Parallel()
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	closed := openPool(t)
+	closed.Close()
+	repo := postgres.NewUserRepository(closed)
+
+	_, listErr := repo.ListUsers(context.Background())
+	_, existsErr := repo.UserExists(context.Background(), domain.NewUserID())
+	_, canceledListErr := repo.ListUsers(canceled)
+	_, canceledExistsErr := repo.UserExists(canceled, domain.NewUserID())
+
+	if listErr == nil || existsErr == nil {
+		t.Errorf("errors on a closed pool = %v and %v, want both", listErr, existsErr)
+	}
+	if !errors.Is(canceledListErr, context.Canceled) || !errors.Is(canceledExistsErr, context.Canceled) {
+		t.Errorf("errors on a canceled context = %v and %v, want context.Canceled", canceledListErr, canceledExistsErr)
+	}
+}
+
+func TestUserRepository_ListUsers_InvalidStoredEmail_ReturnsError(t *testing.T) {
+	t.Parallel()
+	pool := openPool(t)
+	_, err := pool.Exec(context.Background(),
+		"INSERT INTO user_management.users (id, issuer, subject, email) VALUES ('USER-7K2QXM9PZT', $1, 'abc', 'nonsense')", issuer)
+	if err != nil {
+		t.Fatalf("storing an invalid user: %v", err)
+	}
+
+	users, err := postgres.NewUserRepository(pool).ListUsers(context.Background())
+
+	if err == nil || !strings.Contains(err.Error(), "stored email of user USER-7K2QXM9PZT is invalid") || users != nil {
+		t.Errorf("ListUsers = %v, %v; want an invalid email error", users, err)
+	}
+}

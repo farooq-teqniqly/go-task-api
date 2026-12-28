@@ -3,7 +3,9 @@
 package http
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	nethttp "net/http"
 	"net/url"
 	"time"
@@ -14,6 +16,8 @@ import (
 var (
 	// ErrRepositoryRequired is returned by NewTaskHandler when the repository is nil.
 	ErrRepositoryRequired = errors.New("task repository is required")
+	// ErrUserDirectoryRequired is returned by NewTaskHandler when the user directory is nil.
+	ErrUserDirectoryRequired = errors.New("user directory is required")
 	// ErrClockRequired is returned by NewTaskHandler when the clock function is nil.
 	ErrClockRequired = errors.New("clock is required")
 )
@@ -21,22 +25,27 @@ var (
 // TaskHandler serves the task endpoints. It loads, acts on and saves tasks directly
 // through its repository; there is no service layer.
 type TaskHandler struct {
-	repo domain.TaskRepository
-	now  func() time.Time
+	repo  domain.TaskRepository
+	users domain.UserDirectory
+	now   func() time.Time
 }
 
-// NewTaskHandler returns a handler that stores tasks in repo and reads the current time
-// from now. It returns ErrRepositoryRequired if repo is nil and ErrClockRequired if now
-// is nil.
-func NewTaskHandler(repo domain.TaskRepository, now func() time.Time) (*TaskHandler, error) {
+// NewTaskHandler returns a handler that stores tasks in repo, checks the owners that
+// administrators name against users, and reads the current time from now. It returns
+// ErrRepositoryRequired, ErrUserDirectoryRequired or ErrClockRequired if that argument is
+// nil.
+func NewTaskHandler(repo domain.TaskRepository, users domain.UserDirectory, now func() time.Time) (*TaskHandler, error) {
 	if repo == nil {
 		return nil, ErrRepositoryRequired
+	}
+	if users == nil {
+		return nil, ErrUserDirectoryRequired
 	}
 	if now == nil {
 		return nil, ErrClockRequired
 	}
 
-	return &TaskHandler{repo: repo, now: now}, nil
+	return &TaskHandler{repo: repo, users: users, now: now}, nil
 }
 
 // Routes returns the handler's routes as a single http.Handler. They act for the caller that
@@ -56,11 +65,12 @@ func (h *TaskHandler) Routes() nethttp.Handler {
 }
 
 // create serves POST /tasks. It returns 201 with the new task and a Location header, 400 if
-// the body or title is invalid, 401 or 403 if sign-in refuses the caller, 408 if the body is
-// not sent in time, 413 if it is too large, 500 on an unexpected failure, and 503 if the token
-// cannot be checked.
+// the body, title or owner_id is invalid, 401 or 403 if sign-in refuses the caller, 403 if a
+// subscriber names another owner, 408 if the body is not sent in time, 413 if it is too
+// large, 422 if the named owner is not a known user, 500 on an unexpected failure, and 503 if
+// the token cannot be checked.
 func (h *TaskHandler) create(w nethttp.ResponseWriter, r *nethttp.Request) {
-	owner, err := ownerFrom(r)
+	caller, err := callerFrom(r.Context())
 	if err != nil {
 		fail(w, r, err)
 		return
@@ -73,6 +83,12 @@ func (h *TaskHandler) create(w nethttp.ResponseWriter, r *nethttp.Request) {
 	}
 
 	title, err := domain.NewTitle(req.Title)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+
+	owner, err := h.ownerFor(r.Context(), caller, req.OwnerID)
 	if err != nil {
 		fail(w, r, err)
 		return
@@ -170,14 +186,35 @@ func listScope(r *nethttp.Request) (domain.Scope, error) {
 	return scope, nil
 }
 
-// ownerFrom returns the id that owns the tasks the request creates: the caller's own.
-func ownerFrom(r *nethttp.Request) (domain.OwnerID, error) {
-	caller, err := callerFrom(r.Context())
+// ownerFor returns who owns a task that caller creates: the caller if named is nil, and
+// otherwise the user it names. It returns errOwnerForbidden before looking the user up, so
+// that a subscriber cannot learn which ids are known.
+func (h *TaskHandler) ownerFor(ctx context.Context, caller domain.Caller, named *string) (domain.OwnerID, error) {
+	if named == nil {
+		return caller.ID(), nil
+	}
+
+	owner, err := domain.ParseOwnerID(*named)
 	if err != nil {
 		return domain.OwnerID{}, err
 	}
+	if _, ok := caller.ScopeTo(owner); !ok {
+		return domain.OwnerID{}, errOwnerForbidden
+	}
+	// The caller was recorded when they signed in, so there is nothing to look up.
+	if owner == caller.ID() {
+		return owner, nil
+	}
 
-	return caller.ID(), nil
+	known, err := h.users.IsKnown(ctx, owner)
+	if err != nil {
+		return domain.OwnerID{}, fmt.Errorf("checking the named owner: %w", err)
+	}
+	if !known {
+		return domain.OwnerID{}, errUnknownOwner
+	}
+
+	return owner, nil
 }
 
 func scopeAndTaskID(r *nethttp.Request) (domain.Scope, domain.TaskID, error) {

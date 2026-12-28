@@ -87,3 +87,53 @@ func parseStored(stored string) (domain.UserID, error) {
 	}
 	return id, nil
 }
+
+// ListUsers returns every recorded user, ordered by email and then id.
+func (r *UserRepository) ListUsers(ctx context.Context) ([]domain.User, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	rows, err := r.pool.Query(ctx, "SELECT id, email FROM "+Schema+".users ORDER BY email, id")
+	if err != nil {
+		return nil, fmt.Errorf("listing users: %w", err)
+	}
+	users, err := pgx.CollectRows(rows, scanUser)
+	if err != nil {
+		return nil, fmt.Errorf("listing users: %w", err)
+	}
+	return users, nil
+}
+
+// UserExists reports whether a user with id has been recorded. It returns domain.ErrUserIDRequired
+// if id is the zero value.
+func (r *UserRepository) UserExists(ctx context.Context, id domain.UserID) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if id.IsZero() {
+		return false, domain.ErrUserIDRequired
+	}
+
+	var exists bool
+	err := r.pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM "+Schema+".users WHERE id = $1)", id.String()).Scan(&exists)
+	if err != nil {
+		return false, fmt.Errorf("looking up user: %w", err)
+	}
+	return exists, nil
+}
+
+func scanUser(row pgx.CollectableRow) (domain.User, error) {
+	var storedID, storedEmail string
+	if err := row.Scan(&storedID, &storedEmail); err != nil {
+		return domain.User{}, err
+	}
+	id, err := parseStored(storedID)
+	if err != nil {
+		return domain.User{}, err
+	}
+	email, err := domain.NewEmail(storedEmail)
+	if err != nil {
+		return domain.User{}, fmt.Errorf("stored email of user %s is invalid: %w", storedID, err)
+	}
+	return domain.NewUser(id, email)
+}

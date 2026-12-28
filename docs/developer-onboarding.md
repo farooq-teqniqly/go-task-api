@@ -99,8 +99,9 @@ Underscores in package names (`task_management`, `user_management`) are intentio
 The `task_management` context is implemented end to end: domain, Postgres repository,
 and HTTP handler, wired in `cmd/api/main.go`. `shared_kernel/domainid`, `requestid`, `logcontext`, `accesslog` and `safeheaders` are
 implemented and tested too. `user_management` has its domain, its Postgres repository, which records who has signed in,
-and middleware that verifies bearer tokens. `cmd/api` puts that sign-in in front of every task route
-and hands the signed-in user to `task_management`.
+middleware that verifies bearer tokens, and `GET /users`. `cmd/api` puts that sign-in in front of
+those routes, hands the signed-in user to `task_management`, and answers its question whether a
+named task owner is known.
 
 For the architecture behind this layout (its style, the characteristics it favors, and the
 rules and guidelines that keep it in shape), see [Architecture](architecture.md).
@@ -120,7 +121,8 @@ The server listens on `127.0.0.1`, on the port in the `PORT` environment variabl
 header, with exactly one of the `administrator` and `subscriber` roles and an email address.
 A missing or unusable token is a 401, a wrong role or email a 403, and signing keys that
 cannot be fetched a 503. A subscriber sees and changes only their own tasks, an administrator
-anyone's, and a user is recorded on their first request.
+anyone's, and a user is recorded on their first request. Only an administrator may list users or
+create a task for another one.
 
 Two settings say which tokens to accept: `OIDC_ISSUER`, the exact `iss` claim (default
 `http://localhost:8081/realms/go-task-api`, the compose Keycloak), and `OIDC_KEYS_URL`, where
@@ -320,7 +322,7 @@ Actions runner.
 
 The collection in [`bruno/`](../bruno) calls a running API: it creates a task, lists, gets,
 completes, reopens, and deletes it, reading it back after completing and reopening to prove
-each change was saved. It also checks the 404, 401, and 400 errors, and fetches the
+each change was saved. It lists users, which a subscriber is refused. It also checks the 404, 401, and 400 errors, and fetches the
 OpenAPI document. Each run creates its own task and deletes it, so you can run it again
 without editing anything. Neither `go test` nor the git hooks run it;
 [CI](#continuous-integration) does.

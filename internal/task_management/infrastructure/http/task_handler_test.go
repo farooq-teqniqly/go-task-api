@@ -52,7 +52,7 @@ func newTestHandler(t *testing.T) http.Handler {
 func newRoutes(t *testing.T, repo domain.TaskRepository, now func() time.Time) http.Handler {
 	t.Helper()
 
-	h, err := taskhttp.NewTaskHandler(repo, now)
+	h, err := taskhttp.NewTaskHandler(repo, knownUsers{}, now)
 	if err != nil {
 		t.Fatalf("NewTaskHandler() error = %v", err)
 	}
@@ -77,15 +77,28 @@ func do(t *testing.T, h http.Handler, method, target, owner, body string) *httpt
 	return rec
 }
 
-// asCaller returns req as the sign-in in front of the routes passes it on for owner.
+// asCaller returns req as the sign-in in front of the routes passes it on for the subscriber
+// owner.
 func asCaller(t *testing.T, req *http.Request, owner string) *http.Request {
+	t.Helper()
+
+	return asRole(t, req, owner, "subscriber")
+}
+
+func asAdministrator(t *testing.T, req *http.Request, owner string) *http.Request {
+	t.Helper()
+
+	return asRole(t, req, owner, "administrator")
+}
+
+func asRole(t *testing.T, req *http.Request, owner, roleName string) *http.Request {
 	t.Helper()
 
 	id, err := domain.ParseOwnerID(owner)
 	if err != nil {
 		t.Fatalf("ParseOwnerID(%q): %v", owner, err)
 	}
-	role, err := domain.ParseRole("subscriber")
+	role, err := domain.ParseRole(roleName)
 	if err != nil {
 		t.Fatalf("ParseRole: %v", err)
 	}
@@ -740,7 +753,7 @@ func TestTaskHandler_CancelledRequest_ReturnsServiceUnavailableWithoutErrorLog(t
 			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 			t.Cleanup(func() { slog.SetDefault(previous) })
 			// Unchecked: the client that would read this 503 is gone, so the spec omits it.
-			taskHandler, err := taskhttp.NewTaskHandler(newPostgresRepo(t), func() time.Time { return fixedNow })
+			taskHandler, err := taskhttp.NewTaskHandler(newPostgresRepo(t), knownUsers{}, func() time.Time { return fixedNow })
 			if err != nil {
 				t.Fatalf("NewTaskHandler() error = %v", err)
 			}
@@ -771,24 +784,33 @@ func TestNewTaskHandler_MissingDependency_ReturnsError(t *testing.T) {
 	tests := []struct {
 		name  string
 		repo  domain.TaskRepository
+		users domain.UserDirectory
 		clock func() time.Time
 		want  error
 	}{
-		{"nil repository", nil, clock, taskhttp.ErrRepositoryRequired},
-		{"nil clock", newPostgresRepo(t), nil, taskhttp.ErrClockRequired},
+		{"nil repository", nil, knownUsers{}, clock, taskhttp.ErrRepositoryRequired},
+		{"nil user directory", newPostgresRepo(t), nil, clock, taskhttp.ErrUserDirectoryRequired},
+		{"nil clock", newPostgresRepo(t), knownUsers{}, nil, taskhttp.ErrClockRequired},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := taskhttp.NewTaskHandler(tt.repo, tt.clock)
+			_, err := taskhttp.NewTaskHandler(tt.repo, tt.users, tt.clock)
 
 			if !errors.Is(err, tt.want) {
 				t.Errorf("error = %v, want %v", err, tt.want)
 			}
 		})
 	}
+}
+
+// knownUsers is a UserDirectory that knows everyone, or fails with err.
+type knownUsers struct{ err error }
+
+func (u knownUsers) IsKnown(context.Context, domain.OwnerID) (bool, error) {
+	return u.err == nil, u.err
 }
 
 type timingOutBody struct{}
@@ -881,6 +903,29 @@ func TestTaskHandler_Create_RejectedBody_ReturnsProblemAndStoresNothing(t *testi
 				t.Errorf("tasks after rejected create = %s, want []", list.Body)
 			}
 		})
+	}
+}
+
+func TestTaskHandler_Create_UserDirectoryFails_Returns500AndStoresNothing(t *testing.T) {
+	t.Parallel()
+	repo := newPostgresRepo(t)
+	failing := knownUsers{err: errors.New("directory is down")}
+	h, err := taskhttp.NewTaskHandler(repo, failing, func() time.Time { return fixedNow })
+	if err != nil {
+		t.Fatalf("NewTaskHandler() error = %v", err)
+	}
+	checked := contractChecked(t, h.Routes())
+	req := httptest.NewRequest(http.MethodPost, "/tasks", strings.NewReader(`{"title":"a","owner_id":"`+ownerB+`"}`))
+	req = asAdministrator(t, req, ownerA)
+	rec := httptest.NewRecorder()
+
+	checked.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusInternalServerError || strings.Contains(rec.Body.String(), "directory") {
+		t.Errorf("response = %d %s, want a generic 500", rec.Code, rec.Body)
+	}
+	if list := do(t, checked, http.MethodGet, "/tasks", ownerB, ""); strings.TrimSpace(list.Body.String()) != "[]" {
+		t.Errorf("tasks after the failed create = %s, want []", list.Body)
 	}
 }
 

@@ -58,7 +58,8 @@ The example is `POST /tasks`. `openapi.Mount` and `ReadinessHandler.Mount` sit b
 and sign-in: they answer `/openapi.yaml` and `/readyz` themselves and pass everything else
 on, so they are left out of the diagram. `/readyz` pings the database with a 2-second bound and
 answers 200 with no body, or a 503 problem through `problem.Write`; it needs no token.
-Everything else goes through `SignIn.Require`, which verifies the token and records the user, and
+Everything else goes through `SignIn.Require`, which verifies the token and records the user.
+`UsersHandler.Mount` then answers `/users`, and passes the rest to
 `taskCaller` in `cmd/api`, which hands the user to `task_management` as its own `Caller`. Every
 task route then has the same shape: read the caller, parse the input, call the domain, call the
 repository, write a response.

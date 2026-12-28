@@ -40,9 +40,9 @@ internal/
     domain/                          entities, value objects, repository interface (port)
     infrastructure/http/             HTTP adapter: handlers, DTOs, problem responses
     infrastructure/postgres/         storage adapter: Postgres repository and the context's migrations
-  user_management/                   bounded context: sign-in in front of the task routes
-    domain/                          user id, identity, repository interface (port)
-    infrastructure/http/             bearer token verification and recording the signed-in user
+  user_management/                   bounded context: sign-in in front of the routes, and the user list
+    domain/                          user, identity, repository interface (port)
+    infrastructure/http/             bearer token verification, recording the signed-in user, `GET /users`
     infrastructure/postgres/         storage adapter: Postgres repository and the context's migrations
   shared_kernel/domainid/            technical building block every context may import
   shared_kernel/requestid/           request id middleware and log handler, also shared
@@ -125,7 +125,7 @@ is held in place.
 |----------|-------------------------|
 | `domain/` imports nothing from `infrastructure/`, `cmd/`, `net/http`, `database/sql`, or any third-party module. | Architecture tests in [`arch_test.go`](../internal/archtest/arch_test.go), run by the pre-push hook and CI. `shared_kernel/` is held to the same no-third-party rule, because every domain imports it. They check production files only, not `_test.go` files. |
 | Production code does not import `internal/testsupport`. | Architecture tests in [`arch_test.go`](../internal/archtest/arch_test.go) cover `internal/` and `cmd/`. |
-| A context does not import another context's `domain` package; identifiers cross the boundary as values, translated in `cmd/api` ([`auth.go`](../cmd/api/auth.go)). `OwnerID` parses the `USER` prefix rather than importing a `UserID`. | Architecture tests in [`arch_test.go`](../internal/archtest/arch_test.go): neither context imports any package of the other, which is stricter than the `domain`-only rule so that a seam cannot appear unnoticed. Adding an anti-corruption seam means changing these tests in the same commit. |
+| A context does not import another context's `domain` package; identifiers cross the boundary as values, translated in `cmd/api` ([`auth.go`](../cmd/api/auth.go), [`user_directory.go`](../cmd/api/user_directory.go)). `OwnerID` parses the `USER` prefix rather than importing a `UserID`. | Architecture tests in [`arch_test.go`](../internal/archtest/arch_test.go): neither context imports any package of the other, which is stricter than the `domain`-only rule so that a seam cannot appear unnoticed. Adding an anti-corruption seam means changing these tests in the same commit. |
 | `cmd/api/main.go` is the only place that wires concrete types. No globals or `init()` wiring. | Convention; an architecture test in [`arch_test.go`](../internal/archtest/arch_test.go) keeps `infrastructure/http` from importing `infrastructure/postgres`; `newHandler` is tested to build the same object graph production uses. |
 | Repository interfaces live in `domain/` and do not leak storage types. | The compiler: `var _ domain.TaskRepository = (*TaskRepository)(nil)` fails the build if the adapter drifts from the port. |
 | Packages are private to the module. | Go's `internal/` directory, enforced by the compiler. |
@@ -171,7 +171,7 @@ accepted.
 | Choice | Gained | Cost | Why |
 |--------|--------|------|-----|
 | Postgres as the only store | State survives restarts; tests exercise the real database | Tests and the pre-push hook need a container runtime | See [ADR 0001](adr/0001-postgres-is-the-only-store.md) and [ADR 0002](adr/0002-real-postgres-in-tests.md). |
-| No service layer | Fewer layers and no pass-through calls | Handlers own load, act, save. A workflow across aggregates, or one that needs a transaction, has no home yet. | Six endpoints and no cross-aggregate workflows give a service layer nothing to coordinate. |
+| No service layer | Fewer layers and no pass-through calls | Handlers own load, act, save. A workflow across aggregates, or one that needs a transaction, has no home yet. | A handful of endpoints and no cross-aggregate workflows give a service layer nothing to coordinate. |
 | Repository takes and returns copies | No caller can change stored state by accident | `Task` may hold only value fields (see its doc comment); `transition` compares before and after so it does not save an unchanged copy | A row read from the database is a copy anyway, so the domain never shares state with the store. |
 | Last-write-wins `Save` | No versions, no 409 handling | Concurrent changes to one task can lose an update silently | With only a status to change, lost updates rarely matter. [Issue #8](https://github.com/farooq-teqniqly/go-task-api/issues/8) records when to revisit. |
 | `Status` as a plain `Open`/`Done` flag | Less code; transitions never fail and are idempotent | Relies on the exception in [`CLAUDE-domain-driven-design.md`](../CLAUDE-domain-driven-design.md#4-one-type-one-concept). The first state-specific field forces a split into state types that reaches the repository and handlers. | Both states have the same data and the same valid operations. |
@@ -193,8 +193,7 @@ Where the architecture as described is not yet fully in place:
   such as revive's `context-as-argument` would.
 - The error rules are unchecked too. `errcheck` would catch an ignored error, and
   `errorlint` would catch comparison by `==` or by string where `errors.Is` belongs.
-- An administrator cannot yet create a task for another user or list users, and there is no
-  audit. Both are described in the [user management spec](specs/user-management.md).
+- There is no audit yet. It is described in the [user management spec](specs/user-management.md).
 - `GET /tasks` has no pagination or size limit, so an administrator's unfiltered list loads
   every task.
 - `POST /tasks` is not idempotent. Ids are generated by the server, so a client that
