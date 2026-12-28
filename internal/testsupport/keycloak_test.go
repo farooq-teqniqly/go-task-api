@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/farooq-teqniqly/go-task-api/internal/testsupport"
@@ -35,5 +36,22 @@ func TestStartKeycloak_CannotStart_ReturnsError(t *testing.T) {
 				t.Fatalf("StartKeycloak() = %v, %v, want nil and an error", kc, err)
 			}
 		})
+	}
+}
+
+func TestStartKeycloak_RealmCannotBeImported_ReturnsErrorWithLogs(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "broken-realm.json"), []byte("not json"), 0o600); err != nil {
+		t.Fatalf("writing realm file: %v", err)
+	}
+
+	kc, err := testsupport.StartKeycloak(context.Background(), dir)
+
+	if err == nil || kc != nil {
+		t.Fatalf("StartKeycloak() = %v, %v, want nil and an error", kc, err)
+	}
+	if !strings.Contains(err.Error(), "container log tail") {
+		t.Errorf("error = %v, want it to say the log tail was printed", err)
 	}
 }

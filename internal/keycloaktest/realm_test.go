@@ -29,22 +29,28 @@ func TestTestRealm_ServiceAccountToken_CarriesAudienceAndOneRole(t *testing.T) {
 				"client_secret": {keycloak.ClientSecret},
 			})["access_token"].(string))
 
-			if got["iss"] != issuer {
-				t.Errorf("iss = %v, want %s", got["iss"], issuer)
-			}
-			if !slices.Contains(audiences(got["aud"]), "go-task-api") {
-				t.Errorf("aud = %v, want it to contain go-task-api", got["aud"])
-			}
-			if roles := apiRoles(got); !slices.Equal(roles, []string{tt.role}) {
-				t.Errorf("API roles = %v, want [%s]", roles, tt.role)
-			}
-			if got["sub"] == "" || got["preferred_username"] == "" {
-				t.Errorf("sub = %v, preferred_username = %v, want both set", got["sub"], got["preferred_username"])
-			}
-			if lifetime := got["exp"].(float64) - got["iat"].(float64); lifetime != 300 {
-				t.Errorf("token lifetime = %v seconds, want 300", lifetime)
-			}
+			assertAPIToken(t, got, issuer, tt.role)
 		})
+	}
+}
+
+// assertAPIToken checks the claims the API will rely on.
+func assertAPIToken(t *testing.T, got map[string]any, issuer, role string) {
+	t.Helper()
+	if got["iss"] != issuer {
+		t.Errorf("iss = %v, want %s", got["iss"], issuer)
+	}
+	if !slices.Contains(audiences(got["aud"]), "go-task-api") {
+		t.Errorf("aud = %v, want it to contain go-task-api", got["aud"])
+	}
+	if roles := apiRoles(got); !slices.Equal(roles, []string{role}) {
+		t.Errorf("API roles = %v, want [%s]", roles, role)
+	}
+	if got["sub"] == "" || got["preferred_username"] == "" {
+		t.Errorf("sub = %v, preferred_username = %v, want both set", got["sub"], got["preferred_username"])
+	}
+	if lifetime := got["exp"].(float64) - got["iat"].(float64); lifetime != 300 {
+		t.Errorf("token lifetime = %v seconds, want 300", lifetime)
 	}
 }
 
