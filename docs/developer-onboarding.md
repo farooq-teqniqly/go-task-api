@@ -177,7 +177,7 @@ curl -i -X POST localhost:8080/tasks -H "Authorization: Bearer $TOKEN" \
 
 ### Error monitoring
 
-The API reports errors, logs and traces to Sentry when `SENTRY_DSN` is set, and sends nothing
+The API reports errors, logs, traces and metrics to Sentry when `SENTRY_DSN` is set, and sends nothing
 without it. See [Sentry](sentry.md) for what is sent, the settings, and how to read an issue.
 
 ### Using Postgres

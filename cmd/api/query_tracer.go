@@ -15,7 +15,8 @@ const querySpanOp = "db.sql.query"
 type querySpanKey struct{}
 
 // queryTracer is the pool's tracer. As a pgx.QueryTracer it adds a span to the request's trace
-// for each query, and as a pgxpool.AcquireTracer it logs slow and failed acquires. A
+// for each query, and as a pgxpool.AcquireTracer it measures the wait for a connection and logs slow and failed
+// acquires. A
 // span carries the SQL text, whose values are all placeholders, and never the arguments or
 // the database's error text, both of which can hold titles and email addresses.
 type queryTracer struct {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/getsentry/sentry-go"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -57,8 +58,8 @@ func (queryTracer) TraceAcquireStart(ctx context.Context, _ *pgxpool.Pool, _ pgx
 	return context.WithValue(ctx, acquireStartKey{}, time.Now())
 }
 
-// TraceAcquireEnd logs a warning when the acquire failed or the wait took at least the
-// threshold. It never logs the error's text, which can name the database host and user. A
+// TraceAcquireEnd sends the wait to Sentry as db.pool.acquire_wait, and logs a warning when
+// the acquire failed or the wait took at least the threshold. It never logs the error's text, which can name the database host and user. A
 // request canceled by its client before the threshold says nothing about the pool, so it is
 // not a failure.
 func (t queryTracer) TraceAcquireEnd(ctx context.Context, pool *pgxpool.Pool, data pgxpool.TraceAcquireEndData) {
@@ -67,6 +68,8 @@ func (t queryTracer) TraceAcquireEnd(ctx context.Context, pool *pgxpool.Pool, da
 		return
 	}
 	wait := time.Since(start)
+	// The meter takes ctx's hub, whose scope adds the signed-in user's id.
+	sentry.NewMeter(ctx).Distribution("db.pool.acquire_wait", milliseconds(wait), sentry.WithUnit(sentry.UnitMillisecond))
 	failed := data.Err != nil && !errors.Is(data.Err, context.Canceled)
 	if !failed && wait < t.slowAcquire {
 		return
