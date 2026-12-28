@@ -360,6 +360,7 @@ func TestOpenAPI_IDPatterns_AnyForm_AcceptWhatTheDomainParses(t *testing.T) {
 		parse     func(string) error
 	}{
 		{"TaskID", "TASK", func(s string) error { _, err := domain.ParseTaskID(s); return err }},
+		{"Owner", "USER", func(s string) error { _, err := domain.ParseOwnerID(s); return err }},
 	}
 	forms := []struct {
 		name  string
