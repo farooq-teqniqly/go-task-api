@@ -17,6 +17,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/getsentry/sentry-go"
+
 	"github.com/farooq-teqniqly/go-task-api/internal/openapi"
 	"github.com/farooq-teqniqly/go-task-api/internal/shared_kernel/accesslog"
 	"github.com/farooq-teqniqly/go-task-api/internal/shared_kernel/logcontext"
@@ -42,8 +44,14 @@ const (
 // it only turns an error from serve into a log line and a non-zero exit code. Go has no
 // exceptions, so an error that reaches here is the only way a failure ends the process.
 func main() {
-	if err := serve(); err != nil {
+	err := serve()
+	if err != nil {
 		slog.Error("server stopped", "error", err)
+	}
+	// Deliver what Sentry has queued; os.Exit would skip a deferred call. Without a DSN
+	// there is nothing to send.
+	sentry.Flush(sentryFlushTimeout)
+	if err != nil {
 		os.Exit(1)
 	}
 }
@@ -59,6 +67,17 @@ func serve() error {
 	slog.SetDefault(newLogger(os.Stderr, level))
 	if levelErr != nil {
 		slog.Warn("using the default log level", "level", level.String(), "error", levelErr)
+	}
+
+	options, _, sentryEnabled, err := sentryOptions(os.Getenv)
+	if err != nil {
+		return err
+	}
+	if sentryEnabled {
+		if err := sentry.Init(options); err != nil {
+			return fmt.Errorf("starting Sentry: %w", err)
+		}
+		slog.SetDefault(newLogger(os.Stderr, level, sentryHandlers(level)...))
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -224,8 +243,8 @@ func isLoopbackHost(hostport string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// run wraps handler in the safe headers, request id, log context, access log and host guard,
-// outermost first, and serves requests on ln until ctx is cancelled, then shuts down gracefully: the server
+// run wraps handler in the safe headers, request id, log context, access log, Sentry and host
+// guard, outermost first, and serves requests on ln until ctx is cancelled, then shuts down gracefully: the server
 // stops accepting connections and lets in-flight requests finish for up to
 // shutdownTimeout. It returns nil after a clean shutdown and an error if serving or
 // shutting down fails. ctx plays the role of a CancellationToken, logger receives the access log, and
@@ -236,7 +255,7 @@ func run(ctx context.Context, ln net.Listener, handler http.Handler, logger *slo
 	// inside it so its entries carry that id. The log context is outside the access log too, so
 	// that its entries carry what the handlers add.
 	srv := newServer(safeheaders.Middleware(requestid.Middleware(logcontext.Middleware(
-		accesslog.Middleware(logger, guardHost(ln.Addr(), requireLoopbackHost, handler))))))
+		accesslog.Middleware(logger, sentryMiddleware(guardHost(ln.Addr(), requireLoopbackHost, handler)))))))
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- srv.Serve(ln) }()
 
@@ -258,9 +277,10 @@ func run(ctx context.Context, ln net.Listener, handler http.Handler, logger *slo
 	return nil
 }
 
-// newLogger returns the API's logger, which writes text to w.
-func newLogger(w io.Writer, level slog.Level) *slog.Logger {
-	text := slog.NewTextHandler(w, &slog.HandlerOptions{Level: level})
+// newLogger returns the API's logger, which writes text to w and also passes each record to
+// the extra handlers.
+func newLogger(w io.Writer, level slog.Level, extra ...slog.Handler) *slog.Logger {
+	handlers := append([]slog.Handler{slog.NewTextHandler(w, &slog.HandlerOptions{Level: level})}, extra...)
 
-	return slog.New(requestid.NewLogHandler(logcontext.NewLogHandler(text)))
+	return slog.New(requestid.NewLogHandler(logcontext.NewLogHandler(slog.NewMultiHandler(handlers...))))
 }

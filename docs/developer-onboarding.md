@@ -9,6 +9,7 @@ commits.
 - [Setup](#setup)
 - [Project layout](#project-layout)
 - [Running the API](#running-the-api)
+  - [Error monitoring](#error-monitoring)
   - [Using Postgres](#using-postgres)
 - [Running tests](#running-tests)
   - [Container runtime for tests](#container-runtime-for-tests)
@@ -171,6 +172,11 @@ TOKEN=$(curl -s http://localhost:8081/realms/go-task-api-test/protocol/openid-co
 curl -i -X POST localhost:8080/tasks -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" -d '{"title":"try it"}'
 ```
+
+### Error monitoring
+
+The API reports errors, logs and traces to Sentry when `SENTRY_DSN` is set, and sends nothing
+without it. See [Sentry](sentry.md) for what is sent, the settings, and how to read an issue.
 
 ### Using Postgres
 
