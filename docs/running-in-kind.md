@@ -17,6 +17,7 @@ the address to a network.
 - [Create the cluster](#create-the-cluster)
 - [Create the database Secret](#create-the-database-secret)
 - [Deploy](#deploy)
+- [Start and stop](#start-and-stop)
 - [Run your own code](#run-your-own-code)
 - [Connect with pgAdmin](#connect-with-pgadmin)
 - [Startup order](#startup-order) and [Data lifetime](#data-lifetime)
@@ -33,6 +34,11 @@ the address to a network.
 - [kubectl](https://kubernetes.io/docs/tasks/tools/).
 - [cloud-provider-kind](https://github.com/kubernetes-sigs/cloud-provider-kind#install),
   which gives `LoadBalancer` Services an external address.
+- [PowerShell 7](https://learn.microsoft.com/powershell/scripting/install/installing-powershell),
+  which runs the start and stop scripts.
+
+Set the cluster up once ([create it](#create-the-cluster), [its Secrets](#create-the-database-secret),
+[deploy](#deploy)); after that, [start and stop](#start-and-stop) it with the scripts.
 
 ## Create the cluster
 
@@ -48,19 +54,8 @@ kubectl version
 ```
 
 This creates a cluster named `kind` and points `kubectl` at it. If that cluster already exists,
-delete it first (see [Clean up](#clean-up)). The server version must be 1.31 or later.
-
-In a second terminal, start cloud-provider-kind and leave it running. It must run for as long
-as you use the Service.
-
-On Windows, that terminal must run as administrator (open PowerShell with **Run as
-administrator**). Without it, the Service can still get an `EXTERNAL-IP`, but the tunnel to
-that address does not come up and every request to it times out. On macOS,
-cloud-provider-kind needs `sudo` and exits with a message without it.
-
-```sh
-cloud-provider-kind
-```
+you do not need to create it: go to [Start and stop](#start-and-stop). The server version must be
+1.31 or later.
 
 ## Create the database Secret
 
@@ -102,15 +97,9 @@ The manifests run the released image whose tag is set in
 
 ```sh
 kubectl apply -k deploy/k8s/base
-kubectl rollout status statefulset/postgres
-kubectl rollout status deployment/keycloak
-kubectl rollout status deployment/go-task-api
-kubectl get service go-task-api
 ```
 
-Once `EXTERNAL-IP` is no longer `<pending>`, call the API at that address. It is a private
-address (for example `10.89.3.9`), not loopback, so send a `Host` header the API accepts
-(see [Probes and the Host check](#probes-and-the-host-check)).
+Then run [`up.ps1`](#start-and-stop), which waits for the pods and prints the API's address.
 
 This was verified on Windows 11 with Podman (a WSL2 machine) and cloud-provider-kind in its
 tunnel mode, where the tool prints `Starting tunnel on 10.89.3.9:8080` and that address is
@@ -121,8 +110,8 @@ may differ; read the address cloud-provider-kind prints.
 curl -i -H "Host: localhost" http://<EXTERNAL-IP>:8080/openapi.yaml
 ```
 
-The address changes each time cloud-provider-kind restarts, so read it again from
-`kubectl get service go-task-api`.
+The address changes each time cloud-provider-kind restarts, so take it from the latest `up.ps1`
+output or from `kubectl get service go-task-api`.
 
 In PowerShell, use `curl.exe`.
 
@@ -134,8 +123,8 @@ To check the whole API, run the [Bruno collection](developer-onboarding.md#end-t
 with the `kind` environment. The Service's address changes whenever cloud-provider-kind
 restarts, so read it from the cluster on each run instead of storing it:
 
-The collection signs in with Google through Keycloak, so keep
-`kubectl port-forward service/keycloak 8081:8080` running. The app signs in for you. The CLI
+The collection signs in with Google through Keycloak, on the port-forward that `up.ps1`
+starts. The app signs in for you. The CLI
 cannot, so it needs a test service account's token, and the API, which accepts the `go-task-api`
 realm in kind, must be switched to the test realm first:
 
@@ -169,6 +158,33 @@ stale address.
 The environment also sets `hostHeader: localhost`, which
 [`collection.bru`](../bruno/collection.bru) sends as the `Host` header so the API's Host check
 passes.
+
+## Start and stop
+
+In PowerShell 7, from the repo root (from another shell, `pwsh deploy/up.ps1`):
+
+```powershell
+./deploy/up.ps1     # start
+./deploy/down.ps1   # stop, keeping the data
+```
+
+[`up.ps1`](../deploy/up.ps1) starts the Podman machine if needed, the kind nodes,
+cloud-provider-kind and a port-forward to Keycloak on `localhost:8081`, waits until they answer,
+and prints the API and pgAdmin addresses. It leaves what is already running alone, so you can run
+it again. Stop a compose Keycloak first (`podman compose down`): it uses the same port, and the
+script would take it for the one in kind.
+
+On Windows, cloud-provider-kind must run as administrator, so the script opens it in its own
+window after a UAC prompt. Without that, the Service can still get an `EXTERNAL-IP`, but the
+tunnel to the address does not come up and every request to it times out. On macOS and Linux, run
+`sudo cloud-provider-kind` in another terminal and leave it running; the script does not start it.
+
+[`down.ps1`](../deploy/down.ps1) stops the port-forward, cloud-provider-kind and the kind nodes,
+runs `compose down` for every profile, and removes leftover Testcontainers containers, so do not
+run it during a test run. It keeps the cluster's data and the compose volumes. `-WhatIf` lists
+what it would do. On macOS and Linux, stop cloud-provider-kind with Ctrl+C first.
+
+The scripts were run on Windows 11 with Podman; they have not been run on macOS or Linux.
 
 ## Run your own code
 
@@ -281,19 +297,22 @@ workloads you do not trust, or expose the Service outside your machine.
 
 ## Clean up
 
-```sh
-kind delete cluster
+To remove the cluster and everything in it, including its database and Keycloak users:
+
+```powershell
+./deploy/down.ps1 -DeleteCluster
 ```
 
-This removes the cluster and everything in it. Stop cloud-provider-kind with Ctrl+C.
+To use it again, set it up from [Create the cluster](#create-the-cluster).
 
 ## Troubleshooting
 
 | Symptom | Cause and fix |
 |---------|---------------|
-| `EXTERNAL-IP` stays `<pending>` | cloud-provider-kind is not running. Start it in a second terminal. |
+| `EXTERNAL-IP` stays `<pending>` | cloud-provider-kind is not running. Run [`up.ps1`](#start-and-stop). |
 | `isIP` or `Failed to install Gateway API CRDs` from cloud-provider-kind | The cluster runs Kubernetes older than 1.31. Recreate it from `deploy/kind/cluster.yaml`. |
 | `failed to init node with kubeadm` ... `old API spec` | The node image is newer than this kind release supports. Use the pinned image. |
 | `ErrImagePull` for a `localhost/...` image | The image was not loaded. Repeat `podman save` and `kind load`. |
-| Requests to `EXTERNAL-IP` time out, but the pod is ready and its probes pass | cloud-provider-kind is not running (the Service keeps its last `EXTERNAL-IP`) or, on Windows, is not running as administrator, in which case it logs `error setting up tunnels`. Start it again, on Windows from an administrator terminal, then read the address again. The probes run inside the cluster, so they pass either way. |
+| Requests to `EXTERNAL-IP` time out, but the pod is ready and its probes pass | cloud-provider-kind is not running (the Service keeps its last `EXTERNAL-IP`) or, on Windows, is not running as administrator, in which case it logs `error setting up tunnels`. Stop it if it is running, then run [`up.ps1`](#start-and-stop) and use the address it prints. The probes run inside the cluster, so they pass either way. |
+| `up.ps1` times out waiting for Keycloak | Something else holds port 8081. Free it and run the script again. |
 | 421 | See [Probes and the Host check](#probes-and-the-host-check). |

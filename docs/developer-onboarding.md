@@ -69,7 +69,7 @@ docs/adr/                        decision records
 docs/agents/                     issue tracker, label and domain doc settings for the skills
 docs/specs/                      designs agreed before implementation
 GLOSSARY-MAP.md                  domain terms: points to each context's GLOSSARY.md
-deploy/                          kind cluster config and Kubernetes manifests: API, Postgres, optional pgAdmin (see running-in-kind.md)
+deploy/                          kind start/stop scripts, cluster config and Kubernetes manifests (see running-in-kind.md)
 deploy/keycloak/                 Keycloak realm files and kind manifests (see keycloak.md)
 internal/<context>/
   domain/                        entities, value objects, repository interfaces
