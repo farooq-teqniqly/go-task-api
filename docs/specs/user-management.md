@@ -51,8 +51,8 @@ A missing or invalid token is 401.
 - Outcomes are success, refused and not found. The caller sees 404 both for a missing task and
   for another user's task, while the audit tells them apart.
 - Reads are recorded, with one entry per list request.
-- Invalid input and `GET /users` are not recorded. Requests without a valid token are only
-  logged.
+- Invalid input and `GET /users` are not recorded. Requests without a valid token, or with no
+  role or both roles, are only logged: they never reach a task.
 
 ## Logging
 
