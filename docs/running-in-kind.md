@@ -4,11 +4,12 @@ A companion to the [developer onboarding guide](developer-onboarding.md). It run
 local [kind](https://kind.sigs.k8s.io/) cluster, with Postgres and [Keycloak](keycloak.md#in-kind), and exposes it with a `LoadBalancer` Service,
 which [cloud-provider-kind](https://github.com/kubernetes-sigs/cloud-provider-kind) fulfills.
 
-The API has no authentication. The load balancer address is reachable from your host, and any
-pod in the cluster can reach the Service. The `Host` check described in
+Every task route needs a Keycloak token (see [Running the API](developer-onboarding.md#running-the-api)),
+but there is no TLS. The load balancer address is reachable from your host, and any pod in the
+cluster can reach the Service. The `Host` check described in
 [Probes and the Host check](#probes-and-the-host-check) is not access control: a client sets
-that header itself, and `X-Owner-ID` is not verified. Use this setup only on a machine and a
-cluster you trust, and do not publish the address to a network.
+that header itself. Use this setup only on a machine and a cluster you trust, and do not publish
+the address to a network.
 
 ## Contents
 
@@ -96,7 +97,9 @@ support package; a test fails if it does not.
 ## Deploy
 
 The image tag in [`deployment.yaml`](../deploy/k8s/base/deployment.yaml) is the first release that
-requires Postgres (0.2.0). To run your own code instead, see [Run your own code](#run-your-own-code).
+requires Postgres (0.2.0). That release predates sign-in: it takes no tokens and trusts whatever
+owner a client names. Until a later release, [run your own code](#run-your-own-code) right after
+applying the manifests.
 
 ```sh
 kubectl apply -k deploy/k8s/base
@@ -133,17 +136,32 @@ To check the whole API, run the [Bruno collection](developer-onboarding.md#end-t
 with the `kind` environment. The Service's address changes whenever cloud-provider-kind
 restarts, so read it from the cluster on each run instead of storing it:
 
+The collection signs in with Google through Keycloak, so keep
+`kubectl port-forward service/keycloak 8081:8080` running. The app signs in for you. The CLI
+cannot, so it needs a test service account's token, and the API, which accepts the `go-task-api`
+realm in kind, must be switched to the test realm first:
+
 ```sh
-cd bruno
-bru run --env kind --env-var baseUrl=http://$(kubectl get service go-task-api -o jsonpath='{.status.loadBalancer.ingress[0].ip}'):8080
+kubectl set env deployment/go-task-api \
+  OIDC_ISSUER=http://localhost:8081/realms/go-task-api-test \
+  OIDC_KEYS_URL=http://keycloak:8080/realms/go-task-api-test/protocol/openid-connect/certs
+kubectl rollout status deployment/go-task-api
 ```
 
-In PowerShell:
+Then get `TOKEN` as in [Running the API](developer-onboarding.md#running-the-api), with the
+`KEYCLOAK_TEST_CLIENT_SECRET` from `deploy/keycloak/keycloak.env`, and pass it:
+
+```sh
+cd bruno
+bru run --env kind --env-var "accessToken=$TOKEN" --env-var baseUrl=http://$(kubectl get service go-task-api -o jsonpath='{.status.loadBalancer.ingress[0].ip}'):8080
+```
+
+In PowerShell, with the token in `$token`:
 
 ```powershell
 $ip = kubectl get service go-task-api -o jsonpath='{.status.loadBalancer.ingress[0].ip}'
 if (-not $ip) { throw 'EXTERNAL-IP is still pending; is cloud-provider-kind running?' }
-bru run --env kind --env-var baseUrl=http://${ip}:8080
+bru run --env kind --env-var "accessToken=$token" --env-var baseUrl=http://${ip}:8080
 ```
 
 [`kind.bru`](../bruno/environments/kind.bru) holds a placeholder `baseUrl`, so a run without
@@ -260,7 +278,7 @@ liveness probe does not touch the database.
 
 Calling the Service from another pod, by its Service name, also gets 421. Allowing that takes
 `REQUIRE_LOOPBACK_HOST=false`, which turns off the protection against DNS rebinding, and then
-any pod that can reach the Service can act as any owner. Do not do it in a cluster shared with
+a web page may be able to reach the API by DNS rebinding. Do not do it in a cluster shared with
 workloads you do not trust, or expose the Service outside your machine.
 
 ## Clean up

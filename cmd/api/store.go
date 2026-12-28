@@ -14,6 +14,7 @@ import (
 
 	"github.com/farooq-teqniqly/go-task-api/internal/shared_kernel/migrate"
 	"github.com/farooq-teqniqly/go-task-api/internal/task_management/infrastructure/postgres"
+	userpostgres "github.com/farooq-teqniqly/go-task-api/internal/user_management/infrastructure/postgres"
 )
 
 const (
@@ -27,12 +28,18 @@ const (
 	maxBackoff       = 5 * time.Second
 )
 
-// openTaskRepository returns the store to serve from and a function that releases it.
+// postgresStore is the repositories of both contexts over one pool.
+type postgresStore struct {
+	*postgres.TaskRepository
+	*userpostgres.UserRepository
+}
+
+// openStore returns the store to serve from and a function that releases it.
 // Postgres is the only store: DATABASE_URL must be set, or it is an error. It opens a pool,
-// retries the first connection for up to window, and applies the context's migrations; any
+// retries the first connection for up to window, and applies each context's migrations; any
 // failure is an error and there is no fallback, so a misconfigured deployment stops instead of
 // silently losing data on restart.
-func openTaskRepository(ctx context.Context, getenv func(string) string, window time.Duration) (store, func(), error) {
+func openStore(ctx context.Context, getenv func(string) string, window time.Duration) (store, func(), error) {
 	url := getenv("DATABASE_URL")
 	if url == "" {
 		return nil, nil, errors.New("reading DATABASE_URL: DATABASE_URL is required; set it to a postgres:// connection URL")
@@ -47,7 +54,7 @@ func openTaskRepository(ctx context.Context, getenv func(string) string, window 
 		return nil, nil, err
 	}
 
-	return postgres.NewTaskRepository(pool), pool.Close, nil
+	return postgresStore{postgres.NewTaskRepository(pool), userpostgres.NewUserRepository(pool)}, pool.Close, nil
 }
 
 func connectPool(ctx context.Context, url string, window time.Duration) (*pgxpool.Pool, error) {
@@ -94,6 +101,9 @@ func migratePool(ctx context.Context, pool *pgxpool.Pool) error {
 	slog.Info("applying database migrations")
 
 	if err := migrate.Apply(ctx, db, postgres.Schema, postgres.Migrations()); err != nil {
+		return fmt.Errorf("running database migrations: %w", err)
+	}
+	if err := migrate.Apply(ctx, db, userpostgres.Schema, userpostgres.Migrations()); err != nil {
 		return fmt.Errorf("running database migrations: %w", err)
 	}
 	slog.Info("database migrations applied")

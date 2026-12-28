@@ -2,8 +2,8 @@
 
 A companion to the [developer onboarding guide](developer-onboarding.md). Keycloak signs users
 in and holds their roles; [ADR 0003](adr/0003-keycloak-is-the-identity-provider.md) says why.
-The API does not check tokens yet: that is delivery step 2 of the
-[user management spec](specs/user-management.md#delivery).
+The API accepts only tokens from one of its realms; which one, and from where it fetches the keys,
+is [configuration](developer-onboarding.md#running-the-api).
 
 ## Contents
 

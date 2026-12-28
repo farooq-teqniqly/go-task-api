@@ -66,11 +66,11 @@ func mustIdentity(t *testing.T, issuer, subject string) domain.Identity {
 
 func mustRecord(t *testing.T, repo *postgres.UserRepository, identity domain.Identity, email domain.Email) domain.UserID {
 	t.Helper()
-	id, err := repo.Record(context.Background(), identity, email)
+	recording, err := repo.Record(context.Background(), identity, email)
 	if err != nil {
 		t.Fatalf("Record returned error %v", err)
 	}
-	return id
+	return recording.UserID()
 }
 
 type storedUser struct {
@@ -109,6 +109,25 @@ func TestUserRepository_Record_FirstSighting_CreatesUser(t *testing.T) {
 	want := storedUser{id: id.String(), issuer: issuer, subject: "abc", email: address}
 	if got := storedUsers(t, pool); id.IsZero() || len(got) != 1 || got[0] != want {
 		t.Errorf("stored users = %v, want [%v] with a non-zero id", got, want)
+	}
+}
+
+func TestUserRepository_Record_Outcome_SaysWhetherTheUserIsNew(t *testing.T) {
+	t.Parallel()
+	repo := postgres.NewUserRepository(openPool(t))
+	identity := mustIdentity(t, issuer, "abc")
+
+	first, firstErr := repo.Record(context.Background(), identity, mustEmail(t, address))
+	second, secondErr := repo.Record(context.Background(), identity, mustEmail(t, address))
+
+	if err := errors.Join(firstErr, secondErr); err != nil {
+		t.Fatalf("Record returned errors %v", err)
+	}
+	if _, ok := first.(domain.UserCreated); !ok {
+		t.Errorf("first sighting = %T, want UserCreated", first)
+	}
+	if _, ok := second.(domain.UserKnown); !ok {
+		t.Errorf("second sighting = %T, want UserKnown", second)
 	}
 }
 
@@ -175,7 +194,7 @@ func TestUserRepository_Record_ConcurrentFirstSightings_CreatesOneUser(t *testin
 	pool := openPool(t)
 	repo := postgres.NewUserRepository(pool)
 	identity := mustIdentity(t, issuer, "abc")
-	ids := make([]domain.UserID, workers)
+	recordings := make([]domain.Recording, workers)
 	errs := make([]error, workers)
 	email := mustEmail(t, address)
 	start := make(chan struct{})
@@ -183,7 +202,7 @@ func TestUserRepository_Record_ConcurrentFirstSightings_CreatesOneUser(t *testin
 	for i := range workers {
 		wg.Go(func() {
 			<-start
-			ids[i], errs[i] = repo.Record(context.Background(), identity, email)
+			recordings[i], errs[i] = repo.Record(context.Background(), identity, email)
 		})
 	}
 
@@ -197,10 +216,17 @@ func TestUserRepository_Record_ConcurrentFirstSightings_CreatesOneUser(t *testin
 	if len(users) != 1 {
 		t.Fatalf("stored users = %v, want one", users)
 	}
-	for _, id := range ids {
-		if id.String() != users[0].id {
+	created := 0
+	for _, recording := range recordings {
+		if id := recording.UserID(); id.String() != users[0].id {
 			t.Errorf("returned id %q, want %q", id, users[0].id)
 		}
+		if _, ok := recording.(domain.UserCreated); ok {
+			created++
+		}
+	}
+	if created != 1 {
+		t.Errorf("sightings that created the user = %d, want 1", created)
 	}
 }
 
@@ -226,10 +252,10 @@ func TestUserRepository_Record_Rejected_ReturnsErrorAndStoresNothing(t *testing.
 			t.Parallel()
 			pool := openPool(t)
 
-			id, err := postgres.NewUserRepository(pool).Record(tc.ctx, tc.identity, tc.email)
+			recording, err := postgres.NewUserRepository(pool).Record(tc.ctx, tc.identity, tc.email)
 
-			if !errors.Is(err, tc.want) || !id.IsZero() {
-				t.Errorf("Record = (%q, %v), want a zero id and %v", id, err, tc.want)
+			if !errors.Is(err, tc.want) || recording != nil {
+				t.Errorf("Record = (%v, %v), want no recording and %v", recording, err, tc.want)
 			}
 			if got := storedUsers(t, pool); len(got) != 0 {
 				t.Errorf("stored users = %v, want none", got)
@@ -266,11 +292,34 @@ func TestUserRepository_Record_StoreFailure_ReturnsError(t *testing.T) {
 			identity := mustIdentity(t, issuer, "abc")
 			tc.breakStore(t, pool)
 
-			id, err := postgres.NewUserRepository(pool).Record(context.Background(), identity, mustEmail(t, address))
+			recording, err := postgres.NewUserRepository(pool).Record(context.Background(), identity, mustEmail(t, address))
 
-			if err == nil || !strings.Contains(err.Error(), tc.want) || !id.IsZero() {
-				t.Errorf("Record = (%q, %v), want a zero id and an error containing %q", id, err, tc.want)
+			if err == nil || !strings.Contains(err.Error(), tc.want) || recording != nil {
+				t.Errorf("Record = (%v, %v), want no recording and an error containing %q", recording, err, tc.want)
 			}
 		})
+	}
+}
+
+// Sign-in records every request, so a sighting that changes nothing must not write.
+func TestUserRepository_Record_UnchangedSighting_LeavesTheRowAlone(t *testing.T) {
+	t.Parallel()
+	pool := openPool(t)
+	repo := postgres.NewUserRepository(pool)
+	identity := mustIdentity(t, issuer, "abc")
+	first := mustRecord(t, repo, identity, mustEmail(t, address))
+	// xmin names the transaction that wrote the row's current version.
+	version := func() (v string) {
+		if err := pool.QueryRow(context.Background(), "SELECT xmin::text FROM user_management.users").Scan(&v); err != nil {
+			t.Fatalf("reading the row version: %v", err)
+		}
+		return v
+	}
+	before := version()
+
+	again := mustRecord(t, repo, identity, mustEmail(t, address))
+
+	if after := version(); again != first || after != before {
+		t.Errorf("second sighting = %q with row version %s, want %q with %s", again, after, first, before)
 	}
 }

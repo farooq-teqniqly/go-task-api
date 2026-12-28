@@ -65,7 +65,7 @@ func do(t *testing.T, h http.Handler, method, target, owner, body string) *httpt
 
 	req := httptest.NewRequest(method, target, strings.NewReader(body))
 	if owner != "" {
-		req.Header.Set("X-Owner-ID", owner)
+		req = asCaller(t, req, owner)
 	}
 	if body != "" {
 		req.Header.Set("Content-Type", "application/json")
@@ -75,6 +75,26 @@ func do(t *testing.T, h http.Handler, method, target, owner, body string) *httpt
 	h.ServeHTTP(rec, req)
 
 	return rec
+}
+
+// asCaller returns req as the sign-in in front of the routes passes it on for owner.
+func asCaller(t *testing.T, req *http.Request, owner string) *http.Request {
+	t.Helper()
+
+	id, err := domain.ParseOwnerID(owner)
+	if err != nil {
+		t.Fatalf("ParseOwnerID(%q): %v", owner, err)
+	}
+	role, err := domain.ParseRole("subscriber")
+	if err != nil {
+		t.Fatalf("ParseRole: %v", err)
+	}
+	caller, err := domain.NewCaller(id, role)
+	if err != nil {
+		t.Fatalf("NewCaller: %v", err)
+	}
+
+	return req.WithContext(taskhttp.NewContext(req.Context(), caller))
 }
 
 func decodeTask(t *testing.T, rec *httptest.ResponseRecorder) taskResponse {
@@ -158,20 +178,6 @@ func TestTaskHandler_Create_InvalidRequest_ReturnsProblem(t *testing.T) {
 		body  string
 		want  problemResponse
 	}{
-		{
-			name:  "missing owner header",
-			owner: "",
-			body:  `{"title":"x"}`,
-			want: problemResponse{Type: "about:blank", Title: "Unauthorized", Status: 401,
-				Detail: "a valid X-Owner-ID header is required", Instance: "/tasks"},
-		},
-		{
-			name:  "malformed owner header",
-			owner: "not-an-owner",
-			body:  `{"title":"x"}`,
-			want: problemResponse{Type: "about:blank", Title: "Unauthorized", Status: 401,
-				Detail: "a valid X-Owner-ID header is required", Instance: "/tasks"},
-		},
 		{
 			name:  "body is not json",
 			owner: ownerA,
@@ -297,15 +303,6 @@ func TestTaskHandler_Get_Failure_ReturnsProblem(t *testing.T) {
 					Detail: "invalid task id", Instance: target}
 			},
 		},
-		{
-			name:   "missing owner header",
-			owner:  "",
-			target: func(c taskResponse) string { return "/tasks/" + c.ID },
-			want: func(target string) problemResponse {
-				return problemResponse{Type: "about:blank", Title: "Unauthorized", Status: 401,
-					Detail: "a valid X-Owner-ID header is required", Instance: target}
-			},
-		},
 	}
 
 	for _, tt := range tests {
@@ -377,27 +374,29 @@ func TestTaskHandler_List_Scenarios_ReturnsOwnersTasksInOrder(t *testing.T) {
 	}
 }
 
-func TestTaskHandler_List_InvalidOwner_ReturnsProblem(t *testing.T) {
+// Only a wiring fault can get a request here without a caller.
+func TestTaskHandler_Routes_NoCaller_Return500(t *testing.T) {
 	t.Parallel()
-
-	tests := []struct {
-		name  string
-		owner string
-	}{
-		{"missing owner header", ""},
-		{"malformed owner header", "not-an-owner"},
+	const path = "/tasks/TASK-7K2QXM9PZT"
+	tests := []struct{ method, target, body string }{
+		{http.MethodPost, "/tasks", `{"title":"x"}`},
+		{http.MethodGet, "/tasks", ""},
+		{http.MethodGet, path, ""},
+		{http.MethodDelete, path, ""},
+		{http.MethodPost, path + "/complete", ""},
+		{http.MethodPost, path + "/reopen", ""},
 	}
 
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+		t.Run(tt.method+" "+tt.target, func(t *testing.T) {
 			t.Parallel()
 			h := newTestHandler(t)
 
-			rec := do(t, h, http.MethodGet, "/tasks", tt.owner, "")
+			rec := do(t, h, tt.method, tt.target, "", tt.body)
 
 			assertProblem(t, rec, problemResponse{
-				Type: "about:blank", Title: "Unauthorized", Status: 401,
-				Detail: "a valid X-Owner-ID header is required", Instance: "/tasks",
+				Type: "about:blank", Title: "Internal Server Error", Status: 500,
+				Detail: "an unexpected error occurred", Instance: tt.target,
 			})
 		})
 	}
@@ -468,7 +467,6 @@ func TestTaskHandler_Transition_Failure_ReturnsProblem(t *testing.T) {
 		{"missing task", ownerA, missingTaskID, 404, "task not found"},
 		{"another owner's task", ownerB, "", 404, "task not found"},
 		{"malformed id", ownerA, "not-an-id", 400, "invalid task id"},
-		{"missing owner header", "", "", 401, "a valid X-Owner-ID header is required"},
 	}
 
 	for _, action := range []string{"complete", "reopen"} {
@@ -527,7 +525,6 @@ func TestTaskHandler_Delete_Failure_ReturnsProblem(t *testing.T) {
 		{"missing task", ownerA, missingTaskID, 404, "task not found"},
 		{"another owner's task", ownerB, "", 404, "task not found"},
 		{"malformed id", ownerA, "not-an-id", 400, "invalid task id"},
-		{"missing owner header", "", "", 401, "a valid X-Owner-ID header is required"},
 	}
 
 	for _, tt := range tests {
@@ -751,7 +748,7 @@ func TestTaskHandler_CancelledRequest_ReturnsServiceUnavailableWithoutErrorLog(t
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel()
 			req := httptest.NewRequestWithContext(ctx, tt.method, "/tasks", tt.body)
-			req.Header.Set("X-Owner-ID", ownerA)
+			req = asCaller(t, req, ownerA)
 			rec := httptest.NewRecorder()
 
 			h.ServeHTTP(rec, req)
@@ -874,7 +871,7 @@ func TestTaskHandler_Create_RejectedBody_ReturnsProblemAndStoresNothing(t *testi
 			t.Parallel()
 			h := newTestHandler(t)
 			req := httptest.NewRequest(http.MethodPost, "/tasks", tt.body())
-			req.Header.Set("X-Owner-ID", ownerA)
+			req = asCaller(t, req, ownerA)
 			rec := httptest.NewRecorder()
 
 			h.ServeHTTP(rec, req)
@@ -897,7 +894,7 @@ func TestTaskHandler_UnexpectedFailure_LogsTheRequestID(t *testing.T) {
 	h := newRoutes(t, repo, func() time.Time { return fixedNow })
 	req := httptest.NewRequest(http.MethodGet, "/tasks", nil)
 	req.Header.Set(requestid.Header, "req-123")
-	req.Header.Set("X-Owner-ID", ownerA)
+	req = asCaller(t, req, ownerA)
 	rec := httptest.NewRecorder()
 
 	h.ServeHTTP(rec, req)

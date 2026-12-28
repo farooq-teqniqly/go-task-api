@@ -19,6 +19,7 @@ import (
 	"github.com/farooq-teqniqly/go-task-api/internal/shared_kernel/migrate"
 	"github.com/farooq-teqniqly/go-task-api/internal/task_management/infrastructure/postgres"
 	"github.com/farooq-teqniqly/go-task-api/internal/testsupport"
+	userhttp "github.com/farooq-teqniqly/go-task-api/internal/user_management/infrastructure/http"
 )
 
 var pg *testsupport.Postgres
@@ -37,48 +38,51 @@ func envWith(databaseURL string) func(string) string {
 	}
 }
 
-func TestOpenTaskRepository_DatabaseURLUnset_ReturnsError(t *testing.T) {
+func TestOpenStore_DatabaseURLUnset_ReturnsError(t *testing.T) {
 	t.Parallel()
 
-	repo, _, err := openTaskRepository(context.Background(), envWith(""), time.Second)
+	db, _, err := openStore(context.Background(), envWith(""), time.Second)
 
 	if err == nil || !strings.Contains(err.Error(), "DATABASE_URL is required") {
-		t.Errorf("openTaskRepository() error = %v, want one saying DATABASE_URL is required", err)
+		t.Errorf("openStore() error = %v, want one saying DATABASE_URL is required", err)
 	}
-	if repo != nil {
-		t.Errorf("repository = %T, want nil", repo)
+	if db != nil {
+		t.Errorf("store = %T, want nil", db)
 	}
 }
 
-func TestOpenTaskRepository_DatabaseURLSet_ServesTasksFromPostgresAcrossRestart(t *testing.T) {
+func TestOpenStore_DatabaseURLSet_ServesTasksFromPostgresAcrossRestart(t *testing.T) {
 	t.Parallel()
 	dsn := pg.NewDatabase(t)
 
-	first := handlerOverPostgres(t, dsn)
+	issuer := testsupport.NewIssuer(t)
+	token := tokenFor(t, issuer, "ada", "subscriber")
+	first := handlerOverPostgres(t, dsn, issuer, slog.Default())
 	created := httptest.NewServer(first)
-	resp, body := postTask(t, created.URL, "Survive a restart")
+	resp, body := postTask(t, created.URL, token, "Survive a restart")
 	created.Close()
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("POST /tasks status = %d, want %d; body = %s", resp.StatusCode, http.StatusCreated, body)
 	}
 
-	restarted := httptest.NewServer(handlerOverPostgres(t, dsn))
+	restarted := httptest.NewServer(handlerOverPostgres(t, dsn, issuer, slog.Default()))
 	t.Cleanup(restarted.Close)
-	list := getTasks(t, restarted.URL)
+	list := getTasks(t, restarted.URL, token)
 
 	if !strings.Contains(list, "Survive a restart") {
 		t.Errorf("GET /tasks after restart = %s, want it to contain the task created before", list)
 	}
 }
 
-func handlerOverPostgres(t *testing.T, dsn string) http.Handler {
+func handlerOverPostgres(t *testing.T, dsn string, issuer *testsupport.Issuer, logger *slog.Logger) http.Handler {
 	t.Helper()
-	repo, closeRepo, err := openTaskRepository(context.Background(), envWith(dsn), 5*time.Second)
+	db, closeStore, err := openStore(context.Background(), envWith(dsn), 5*time.Second)
 	if err != nil {
-		t.Fatalf("openTaskRepository() error = %v", err)
+		t.Fatalf("openStore() error = %v", err)
 	}
-	t.Cleanup(closeRepo)
-	h, err := newHandler(testNow, repo)
+	t.Cleanup(closeStore)
+	cfg := userhttp.Config{Issuer: issuer.URL, Audience: "go-task-api", KeysURL: issuer.KeysURL}
+	h, err := newHandler(testNow, db, cfg, logger)
 	if err != nil {
 		t.Fatalf("newHandler() error = %v", err)
 	}
@@ -86,13 +90,13 @@ func handlerOverPostgres(t *testing.T, dsn string) http.Handler {
 	return h
 }
 
-func getTasks(t *testing.T, baseURL string) string {
+func getTasks(t *testing.T, baseURL, token string) string {
 	t.Helper()
 	req, err := http.NewRequest(http.MethodGet, baseURL+"/tasks", nil)
 	if err != nil {
 		t.Fatalf("building request: %v", err)
 	}
-	req.Header.Set("X-Owner-ID", testOwner)
+	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatalf("GET /tasks: %v", err)
@@ -106,15 +110,15 @@ func getTasks(t *testing.T, baseURL string) string {
 	return string(body)
 }
 
-func TestOpenTaskRepository_DatabaseUnreachable_ReturnsErrorWithinWindow(t *testing.T) {
+func TestOpenStore_DatabaseUnreachable_ReturnsErrorWithinWindow(t *testing.T) {
 	t.Parallel()
 	started := time.Now()
 
-	repo, _, err := openTaskRepository(context.Background(),
+	db, _, err := openStore(context.Background(),
 		envWith("postgres://postgres:x@127.0.0.1:1/postgres?sslmode=disable"), 600*time.Millisecond)
 
-	if err == nil || repo != nil {
-		t.Fatalf("openTaskRepository() = %v, %v; want nil repository and an error", repo, err)
+	if err == nil || db != nil {
+		t.Fatalf("openStore() = %v, %v; want nil store and an error", db, err)
 	}
 	if !strings.Contains(err.Error(), "database") {
 		t.Errorf("error = %q, want it to say the database could not be reached", err)
@@ -124,7 +128,7 @@ func TestOpenTaskRepository_DatabaseUnreachable_ReturnsErrorWithinWindow(t *test
 	}
 }
 
-func TestOpenTaskRepository_InvalidDatabaseURL_ReturnsHintWithoutRetryingOrLeakingURL(t *testing.T) {
+func TestOpenStore_InvalidDatabaseURL_ReturnsHintWithoutRetryingOrLeakingURL(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -142,10 +146,10 @@ func TestOpenTaskRepository_InvalidDatabaseURL_ReturnsHintWithoutRetryingOrLeaki
 			t.Parallel()
 			started := time.Now()
 
-			_, _, err := openTaskRepository(context.Background(), envWith(tt.url), time.Minute)
+			_, _, err := openStore(context.Background(), envWith(tt.url), time.Minute)
 
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
-				t.Fatalf("openTaskRepository() error = %v, want it to contain %q", err, tt.want)
+				t.Fatalf("openStore() error = %v, want it to contain %q", err, tt.want)
 			}
 			if strings.Contains(err.Error(), "hunter2") {
 				t.Errorf("error = %q, want it not to quote the password", err)
@@ -157,15 +161,15 @@ func TestOpenTaskRepository_InvalidDatabaseURL_ReturnsHintWithoutRetryingOrLeaki
 	}
 }
 
-func TestOpenTaskRepository_MigrationFails_ReturnsErrorAndNoRepository(t *testing.T) {
+func TestOpenStore_MigrationFails_ReturnsErrorAndNoRepository(t *testing.T) {
 	t.Parallel()
 	dsn := pg.NewDatabase(t)
 	tamperWithAppliedMigration(t, dsn)
 
-	repo, _, err := openTaskRepository(context.Background(), envWith(dsn), 5*time.Second)
+	db, _, err := openStore(context.Background(), envWith(dsn), 5*time.Second)
 
-	if err == nil || repo != nil {
-		t.Fatalf("openTaskRepository() = %v, %v; want nil repository and an error", repo, err)
+	if err == nil || db != nil {
+		t.Fatalf("openStore() = %v, %v; want nil store and an error", db, err)
 	}
 	if !strings.Contains(err.Error(), "migrat") {
 		t.Errorf("error = %q, want it to mention the migration", err)

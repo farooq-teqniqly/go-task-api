@@ -29,9 +29,11 @@ Not obvious from the code:
   small: a type that belongs to one context lives in that context.
 - Ids are `PREFIX-BODY` (`shared_kernel/domainid`); each context defines its own typed id. `TASK`
   and `USER` (`user_management`'s `UserID`) are in use. `task_management`'s `OwnerID` parses
-  `USER` ids itself rather than import that context, so keep the two formats in step.
-- `requestid`, `accesslog`, and `safeheaders` are wired once, in `run`, so a new route needs none of
-  them; see [`docs/request-pipeline.md`](docs/request-pipeline.md).
+  `USER` ids itself rather than import that context, so keep the two formats in step. Likewise
+  `task_management`'s `Role` repeats the role names; `cmd/api` translates one context's types to the
+  other's.
+- `requestid`, `logcontext`, `accesslog`, and `safeheaders` are wired once, in `run`, and sign-in once,
+  in `newHandler`, so a new route needs none of them; see [`docs/request-pipeline.md`](docs/request-pipeline.md).
 - `go test ./...` and the `pre-push` hook need a container runtime, because the tests start a
   real Postgres and Keycloak. On Podman, a manual `go test` needs `TESTCONTAINERS_RYUK_DISABLED=true`; see
   [Container runtime for tests](docs/developer-onboarding.md#container-runtime-for-tests).

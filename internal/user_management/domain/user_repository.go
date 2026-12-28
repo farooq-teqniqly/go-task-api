@@ -13,8 +13,9 @@ var ErrEmailRequired = errors.New("email is required")
 
 // UserRepository records the users the API has seen.
 type UserRepository interface {
-	// Record stores a sighting of identity with its current email and returns the user's id.
-	// The first sighting creates the user; later ones return the same id and replace the email.
+	// Record stores a sighting of identity with its current email and returns the outcome.
+	// The first sighting creates the user (UserCreated); later ones return UserKnown with the
+	// same id and replace the email.
 	// It returns ErrIdentityRequired or ErrEmailRequired if that argument is the zero value.
-	Record(ctx context.Context, identity Identity, email Email) (UserID, error)
+	Record(ctx context.Context, identity Identity, email Email) (Recording, error)
 }

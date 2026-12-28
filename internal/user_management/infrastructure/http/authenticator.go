@@ -1,5 +1,6 @@
 // Package http is the user management context's HTTP adapter. Its Authenticator verifies the
-// bearer token of a request with keys fetched from the identity provider.
+// bearer token of a request with keys fetched from the identity provider, and its SignIn also
+// records the caller as a user.
 package http
 
 import (

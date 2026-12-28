@@ -1,6 +1,37 @@
+auth {
+  mode: oauth2
+}
+
+auth:oauth2 {
+  grant_type: authorization_code
+  callback_url: http://127.0.0.1:8765/callback
+  authorization_url: {{keycloakUrl}}/realms/go-task-api/protocol/openid-connect/auth
+  access_token_url: {{keycloakUrl}}/realms/go-task-api/protocol/openid-connect/token
+  refresh_token_url:
+  client_id: task-api-bruno
+  client_secret:
+  scope: openid email
+  state:
+  pkce: true
+  credentials_placement: body
+  credentials_id: go-task-api
+  token_placement: header
+  token_header_prefix: Bearer
+  auto_fetch_token: true
+  auto_refresh_token: true
+}
+
 script:pre-request {
   const host = bru.getEnvVar("hostHeader");
   if (host) {
     req.setHeader("Host", host);
+  }
+
+  // A run without a browser, such as CI, passes a service account's token instead of
+  // signing in with Google: bru run --env-var accessToken=...
+  // A request that checks what happens without a token sets the "anonymous" variable.
+  const accessToken = bru.getEnvVar("accessToken");
+  if (accessToken && !bru.getRequestVar("anonymous")) {
+    req.setHeader("Authorization", "Bearer " + accessToken);
   }
 }

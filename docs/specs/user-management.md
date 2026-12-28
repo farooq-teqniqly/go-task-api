@@ -1,12 +1,12 @@
 # User management: authentication, authorization and audit
 
-Status: agreed design; [delivery](#delivery) step 1 is implemented. Terms are defined in the
+Status: agreed design; [delivery](#delivery) steps 1 and 2 are implemented. Terms are defined in the
 [glossary map](../../GLOSSARY-MAP.md).
 
 ## Problem
 
-The API trusts the `X-Owner-ID` header, so any caller can claim to be any owner. There is no
-authentication, no roles, and no record of who did what.
+Before this design, the API trusted an owner id named by the caller, so any caller could claim to
+be any owner. There was no authentication, no roles, and no record of who did what.
 
 ## Identity and login
 
@@ -21,7 +21,7 @@ authentication, no roles, and no record of who did what.
   because the standard library has no JWT support.
 - The API caches Keycloak's signing keys: it fetches them again after 10 minutes, and at most
   once every 10 seconds. If they cannot be fetched, keys already in use stay trusted.
-- `X-Owner-ID` is removed. Only `/readyz` and `/openapi.yaml` are anonymous.
+- The owner comes from the token. Only `/readyz` and `/openapi.yaml` are anonymous.
 
 ## Users
 
@@ -109,7 +109,7 @@ are in the audit, so they get no log line of their own.
 Each step is its own pull request. The release is the state after the last one.
 
 1. Keycloak setup.
-2. Token validation and users; removes `X-Owner-ID`.
+2. Token validation and users; the owner comes from the token.
 3. Ownership and administrator rules.
 4. Audit.
 

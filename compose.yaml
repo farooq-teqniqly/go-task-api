@@ -85,7 +85,11 @@ services:
     environment:
       LOG_LEVEL: debug
       DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}?sslmode=disable
-    # Loopback only, because the API has no authentication.
+      # The issuer is the address in the tokens, as a browser on the host reaches Keycloak; the
+      # keys are fetched over the compose network. API_REALM picks the realm, for both.
+      OIDC_ISSUER: http://localhost:${KEYCLOAK_PORT:-8081}/realms/${API_REALM:-go-task-api}
+      OIDC_KEYS_URL: http://keycloak:8080/realms/${API_REALM:-go-task-api}/protocol/openid-connect/certs
+    # Loopback only, because there is no TLS.
     ports:
       - "127.0.0.1:8080:8080"
 

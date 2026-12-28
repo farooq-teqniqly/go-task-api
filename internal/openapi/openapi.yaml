@@ -3,15 +3,20 @@ info:
   title: go-task-api
   version: 0.1.0
   description: |
-    Task management. Every task belongs to one owner, named by the `X-Owner-ID` request
-    header. There is no authentication yet, and a missing or malformed header gets a 401
-    without a `WWW-Authenticate` challenge.
+    Task management. Every task belongs to the signed-in user who created it, and each user
+    sees only their own tasks.
+
+    Every request, except `GET /openapi.yaml` and `GET /readyz`, needs a bearer access token
+    from the configured Keycloak realm. The token must carry exactly one of the
+    `administrator` and `subscriber` roles and a valid email address. This holds for unknown
+    paths, unsupported methods and non-canonical paths too: without a token they get the 401
+    below, not the router's 404, 405 or 307.
 
     Errors from the routes below are RFC 9457 `application/problem+json` objects. Some
     responses are not listed per operation:
 
-    - An unknown path gets a 404, and an unsupported method a 405, as `text/plain` from the
-      router.
+    - With a token, an unknown path gets a 404, and an unsupported method a 405, as
+      `text/plain` from the router.
     - A `GET` route also answers `HEAD`, with the same status and headers and no body, and
       the router's `Allow` header lists it.
     - A path that is not in canonical form, such as `//tasks`, gets a 307 to the canonical
@@ -32,6 +37,8 @@ info:
     id. The id is in the server's logs for the request, so quote it when reporting a problem.
 servers:
   - url: /
+security:
+  - bearerAuth: []
 paths:
   /openapi.yaml:
     parameters:
@@ -39,7 +46,8 @@ paths:
     get:
       operationId: getOpenAPIDocument
       summary: Get this document
-      description: Needs no `X-Owner-ID` header.
+      description: Needs no token.
+      security: []
       responses:
         "200":
           description: This OpenAPI document.
@@ -57,8 +65,9 @@ paths:
       operationId: getReadiness
       summary: Check that the API can reach its database
       description: |
-        Needs no `X-Owner-ID` header. Kubernetes' readiness probe calls it, so a database
-        outage takes the pod out of the Service without restarting it.
+        Needs no token. Kubernetes' readiness probe calls it, so a database outage takes the
+        pod out of the Service without restarting it.
+      security: []
       responses:
         "200":
           description: The database answered a ping. The body is empty.
@@ -75,7 +84,6 @@ paths:
                 $ref: "#/components/schemas/Problem"
   /tasks:
     parameters:
-      - $ref: "#/components/parameters/OwnerID"
       - $ref: "#/components/parameters/RequestID"
     post:
       operationId: createTask
@@ -111,18 +119,22 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "408":
           $ref: "#/components/responses/RequestTimeout"
         "413":
           $ref: "#/components/responses/ContentTooLarge"
         "500":
           $ref: "#/components/responses/InternalServerError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
     get:
       operationId: listTasks
-      summary: List the owner's tasks
+      summary: List your tasks
       responses:
         "200":
-          description: The owner's tasks in creation order, possibly none.
+          description: Your tasks in creation order, possibly none.
           headers:
             X-Request-ID:
               $ref: "#/components/headers/RequestID"
@@ -134,11 +146,14 @@ paths:
                   $ref: "#/components/schemas/Task"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "500":
           $ref: "#/components/responses/InternalServerError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
   /tasks/{id}:
     parameters:
-      - $ref: "#/components/parameters/OwnerID"
       - $ref: "#/components/parameters/TaskID"
       - $ref: "#/components/parameters/RequestID"
     get:
@@ -151,10 +166,14 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "500":
           $ref: "#/components/responses/InternalServerError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
     delete:
       operationId: deleteTask
       summary: Delete a task
@@ -168,13 +187,16 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "500":
           $ref: "#/components/responses/InternalServerError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
   /tasks/{id}/complete:
     parameters:
-      - $ref: "#/components/parameters/OwnerID"
       - $ref: "#/components/parameters/TaskID"
       - $ref: "#/components/parameters/RequestID"
     post:
@@ -188,13 +210,16 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "500":
           $ref: "#/components/responses/InternalServerError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
   /tasks/{id}/reopen:
     parameters:
-      - $ref: "#/components/parameters/OwnerID"
       - $ref: "#/components/parameters/TaskID"
       - $ref: "#/components/parameters/RequestID"
     post:
@@ -208,11 +233,20 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "500":
           $ref: "#/components/responses/InternalServerError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
 components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
   headers:
     RequestID:
       description: The id of this request, also in the server's logs for it.
@@ -231,16 +265,6 @@ components:
       schema:
         type: string
         pattern: "^[A-Za-z0-9._-]{1,128}$"
-    OwnerID:
-      name: X-Owner-ID
-      in: header
-      required: true
-      description: |
-        The owner of the tasks, for example `USER-7K2QXM9PZT`. Case is ignored, and in the
-        part after the dash `O` reads as `0` and `I` or `L` as `1`.
-      schema:
-        type: string
-        pattern: "^[Uu][Ss][Ee][Rr]-[0-9A-TV-Za-tv-z]{10}$"
     TaskID:
       name: id
       in: path
@@ -326,13 +350,34 @@ components:
           schema:
             $ref: "#/components/schemas/Problem"
     Unauthorized:
-      description: The `X-Owner-ID` header is missing or malformed.
+      description: The bearer token is missing, expired or cannot be verified.
+      headers:
+        WWW-Authenticate:
+          required: true
+          schema:
+            type: string
+            enum: [Bearer]
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Forbidden:
+      description: |
+        The token is genuine but does not carry exactly one of the two roles, or has no valid
+        email address.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Unavailable:
+      description: |
+        The keys that verify tokens cannot be fetched, or the request was cancelled.
       content:
         application/problem+json:
           schema:
             $ref: "#/components/schemas/Problem"
     NotFound:
-      description: The owner has no task with this id.
+      description: You have no task with this id.
       content:
         application/problem+json:
           schema:

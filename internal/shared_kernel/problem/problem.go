@@ -8,6 +8,9 @@ import (
 	"net/http"
 )
 
+// InternalDetail is the detail of a 500: it tells the client nothing about what failed.
+const InternalDetail = "an unexpected error occurred"
+
 const (
 	contentType = "application/problem+json"
 	typeBlank   = "about:blank"

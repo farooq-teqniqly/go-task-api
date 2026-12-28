@@ -1,5 +1,5 @@
 meta {
-  name: List without owner
+  name: List without token
   type: http
   seq: 10
 }
@@ -8,6 +8,10 @@ get {
   url: {{baseUrl}}/tasks
   body: none
   auth: none
+}
+
+vars:pre-request {
+  anonymous: true
 }
 
 tests {

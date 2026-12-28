@@ -7,11 +7,7 @@ meta {
 delete {
   url: {{baseUrl}}/tasks/{{taskId}}
   body: none
-  auth: none
-}
-
-headers {
-  X-Owner-ID: {{ownerId}}
+  auth: inherit
 }
 
 tests {

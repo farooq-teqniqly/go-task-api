@@ -40,13 +40,14 @@ internal/
     domain/                          entities, value objects, repository interface (port)
     infrastructure/http/             HTTP adapter: handlers, DTOs, problem responses
     infrastructure/postgres/         storage adapter: Postgres repository and the context's migrations
-  user_management/                   bounded context (not wired in yet)
+  user_management/                   bounded context: sign-in in front of the task routes
     domain/                          user id, identity, repository interface (port)
-    infrastructure/http/             bearer token verification, no handlers yet
+    infrastructure/http/             bearer token verification and recording the signed-in user
     infrastructure/postgres/         storage adapter: Postgres repository and the context's migrations
   shared_kernel/domainid/            technical building block every context may import
   shared_kernel/requestid/           request id middleware and log handler, also shared
   shared_kernel/accesslog/           Debug-level access log middleware, also shared
+  shared_kernel/logcontext/          per-request log attributes, such as the user id, also shared
   shared_kernel/safeheaders/         no-store and nosniff headers middleware, also shared
   shared_kernel/problem/             RFC 9457 problem responses, the one error format
   shared_kernel/migrate/             applies a context's embedded SQL migrations to its own Postgres schema
@@ -98,7 +99,7 @@ deliberately does not, and where the choice shows up.
 | Characteristic | How the architecture supports it |
 |----------------|----------------------------------|
 | **Testability** | The domain has no I/O, so it is tested directly. Handlers take a repository interface and a clock function (`now func() time.Time`), so tests fix time and use a real Postgres in a container. `run` in `main.go` takes a listener and a context, so the whole server is started and stopped in a test. Bruno tests exercise a running API end to end. |
-| **Security** | The server binds to loopback by default because there is no authentication yet, and `guardHost` rejects DNS-rebinding requests with 421 there and when `REQUIRE_LOOPBACK_HOST` is set, as the container image does. Server timeouts are set explicitly, request bodies are capped (`maxBodyBytes`), and responses are marked `no-store` and `nosniff`. Every read and delete is scoped to an owner, and another owner's task looks the same as a missing one (404). Unexpected errors reach the client only as a generic 500. |
+| **Security** | Every task route needs a Keycloak bearer token, and the server binds to loopback by default because there is no TLS; `guardHost` rejects DNS-rebinding requests with 421 there and when `REQUIRE_LOOPBACK_HOST` is set, as the container image does. Server timeouts are set explicitly, request bodies are capped (`maxBodyBytes`), and responses are marked `no-store` and `nosniff`. Every read and delete is scoped to an owner, and another owner's task looks the same as a missing one (404). Unexpected errors reach the client only as a generic 500. |
 | **Reliability** | Value objects validate in their constructors, so an invalid title or id never reaches the domain. `Complete` and `Reopen` are idempotent, so a retried request is safe. State lives in Postgres, so it survives a restart; tests run with the race detector. Shutdown is graceful: in-flight requests finish before the process exits. |
 | **Agility (maintainability)** | Bounded contexts and the repository port limit how far a change spreads. Replacing the store means adding one adapter and changing one line in the composition root. |
 | **Learnability** | The project is a learning vehicle for a C#/.NET developer. Code comments and docs relate Go idioms to their .NET equivalents, and the docs explain why, not only what. |
@@ -124,7 +125,7 @@ is held in place.
 |----------|-------------------------|
 | `domain/` imports nothing from `infrastructure/`, `cmd/`, `net/http`, `database/sql`, or any third-party module. | Architecture tests in [`arch_test.go`](../internal/archtest/arch_test.go), run by the pre-push hook and CI. `shared_kernel/` is held to the same no-third-party rule, because every domain imports it. They check production files only, not `_test.go` files. |
 | Production code does not import `internal/testsupport`. | Architecture tests in [`arch_test.go`](../internal/archtest/arch_test.go) cover `internal/` and `cmd/`. |
-| A context does not import another context's `domain` package; identifiers cross the boundary as values. `OwnerID` parses the `USER` prefix rather than importing a `UserID`. | Architecture tests in [`arch_test.go`](../internal/archtest/arch_test.go): neither context imports any package of the other, which is stricter than the `domain`-only rule so that a seam cannot appear unnoticed. Adding an anti-corruption seam means changing these tests in the same commit. |
+| A context does not import another context's `domain` package; identifiers cross the boundary as values, translated in `cmd/api` ([`auth.go`](../cmd/api/auth.go)). `OwnerID` parses the `USER` prefix rather than importing a `UserID`. | Architecture tests in [`arch_test.go`](../internal/archtest/arch_test.go): neither context imports any package of the other, which is stricter than the `domain`-only rule so that a seam cannot appear unnoticed. Adding an anti-corruption seam means changing these tests in the same commit. |
 | `cmd/api/main.go` is the only place that wires concrete types. No globals or `init()` wiring. | Convention; an architecture test in [`arch_test.go`](../internal/archtest/arch_test.go) keeps `infrastructure/http` from importing `infrastructure/postgres`; `newHandler` is tested to build the same object graph production uses. |
 | Repository interfaces live in `domain/` and do not leak storage types. | The compiler: `var _ domain.TaskRepository = (*TaskRepository)(nil)` fails the build if the adapter drifts from the port. |
 | Packages are private to the module. | Go's `internal/` directory, enforced by the compiler. |
@@ -174,7 +175,7 @@ accepted.
 | Repository takes and returns copies | No caller can change stored state by accident | `Task` may hold only value fields (see its doc comment); `transition` compares before and after so it does not save an unchanged copy | A row read from the database is a copy anyway, so the domain never shares state with the store. |
 | Last-write-wins `Save` | No versions, no 409 handling | Concurrent changes to one task can lose an update silently | With only a status to change, lost updates rarely matter. [Issue #8](https://github.com/farooq-teqniqly/go-task-api/issues/8) records when to revisit. |
 | `Status` as a plain `Open`/`Done` flag | Less code; transitions never fail and are idempotent | Relies on the exception in [`CLAUDE-domain-driven-design.md`](../CLAUDE-domain-driven-design.md#4-one-type-one-concept). The first state-specific field forces a split into state types that reaches the repository and handlers. | Both states have the same data and the same valid operations. |
-| `X-Owner-ID` header instead of authentication | Owner scoping could be built and tested now | The header proves nothing. Loopback binding and the host guard compensate, so reaching the API from another machine or a container needs `BIND_HOST`. | Owner scoping did not have to wait for an identity provider. |
+| Tokens are verified in the API, without asking Keycloak | No call to the identity provider per request | A disabled user or changed role takes effect only when the token expires (5 minutes). | See [ADR 0003](adr/0003-keycloak-is-the-identity-provider.md). |
 | Another owner's task is a 404, not a 403 | A caller cannot learn whether a task id exists | "Wrong owner" and "no such task" look the same when debugging | Privacy over diagnostics. |
 | Hand-written OpenAPI document | Full control over the contract and how it reads | It can drift from the code, so it needs the contract test and the same-commit rule | A readable contract was worth more than generated output. |
 | Standard library first | No dependencies; every mechanism is visible | More code to own: problem responses, body limits, the escape check in [`text.go`](../internal/task_management/infrastructure/http/text.go) | It is a learning project, and each dependency must justify itself. |
@@ -192,10 +193,9 @@ Where the architecture as described is not yet fully in place:
   such as revive's `context-as-argument` would.
 - The error rules are unchecked too. `errcheck` would catch an ignored error, and
   `errorlint` would catch comparison by `==` or by string where `errors.Is` belongs.
-- `user_management` can verify tokens and record users, but nothing calls it yet: `cmd/api`
-  wires neither its authenticator nor its repository, and does not apply its migrations.
-- The `X-Owner-ID` header stands in for authentication. It identifies the caller but
-  proves nothing, which is why the server binds to loopback by default.
+- Administrators are not yet treated differently from subscribers: everyone sees only their
+  own tasks. The rules are in the [user management spec](specs/user-management.md#authorization),
+  as is the audit, which does not exist yet either.
 - `POST /tasks` is not idempotent. Ids are generated by the server, so a client that
   retries after a lost response creates a second task. The planned fix is an
   `Idempotency-Key` request header, scoped to the owner, that replays the first response;

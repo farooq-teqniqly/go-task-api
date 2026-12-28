@@ -179,6 +179,9 @@ jobs:
 
     env:
       BRUNO_CLI_VERSION: "4.4.0"
+      # CI cannot sign in with Google, so the API under test accepts the test realm, whose
+      # service accounts get tokens with a secret. Overrides .env.
+      API_REALM: go-task-api-test
 
     steps:
       - name: Checkout code
@@ -210,12 +213,28 @@ jobs:
 
       # The compose profile builds the image and starts the API only once Postgres is healthy,
       # so this tests the real wiring.
-      - name: Start the API and Postgres
+      - name: Start the API, Postgres and Keycloak
         run: |
           cp .env.example .env
           podman compose --profile api up --detach --build
 
-      # Published on loopback only, because the API has no authentication. Retries cover all
+      # Keycloak takes a while to import its realms. The token goes to the later steps through
+      # the environment; it is masked, and worth nothing once the containers are gone.
+      - name: Get a service account token
+        run: |
+          trap 'podman compose --profile api logs keycloak' ERR
+
+          secret=$(sed -n 's/^KEYCLOAK_TEST_CLIENT_SECRET=//p' .env)
+          response=$(curl --silent --show-error --fail \
+            --retry 90 --retry-delay 2 --retry-all-errors \
+            --data grant_type=client_credentials --data client_id=test-subscriber-a \
+            --data-urlencode "client_secret=${secret}" \
+            "http://localhost:8081/realms/${API_REALM}/protocol/openid-connect/token")
+          token=$(jq --exit-status --raw-output .access_token <<< "$response")
+          echo "::add-mask::${token}"
+          echo "ACCESS_TOKEN=${token}" >> "$GITHUB_ENV"
+
+      # Published on loopback only, because there is no TLS. Retries cover all
       # errors: before the server listens, the published port can reset a connection rather
       # than refuse it.
       - name: Run the Bruno collection against the containers
@@ -236,16 +255,16 @@ jobs:
           fi
 
           # A subshell, so the exit trap above still runs from the repository root.
-          (cd bruno && bru run --env local)
+          (cd bruno && bru run --env local --env-var "accessToken=${ACCESS_TOKEN}")
 
       # Bruno deletes its own task, so this one proves storage outlives the API process.
       - name: Check a task survives an API restart
         run: |
           trap 'podman compose --profile api logs' EXIT
 
-          owner="X-Owner-ID: USER-7K2QXM9PZT"
+          auth="Authorization: Bearer ${ACCESS_TOKEN}"
           curl --silent --show-error --fail --output /dev/null --dump-header headers.txt \
-            --request POST --header "$owner" --header 'Content-Type: application/json' \
+            --request POST --header "$auth" --header 'Content-Type: application/json' \
             --data '{"title":"survives a restart"}' http://127.0.0.1:8080/tasks
           location=$(tr -d '\r' < headers.txt | sed -n 's/^[Ll]ocation: //p')
           if [ -z "$location" ]; then
@@ -256,7 +275,7 @@ jobs:
 
           curl --silent --show-error --fail --output /dev/null \
             --retry 30 --retry-delay 1 --retry-all-errors \
-            --header "$owner" "http://127.0.0.1:8080${location}"
+            --header "$auth" "http://127.0.0.1:8080${location}"
 
   workflow-lint:
     needs: changes
