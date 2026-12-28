@@ -7,7 +7,7 @@ import (
 	"github.com/farooq-teqniqly/go-task-api/internal/user_management/domain"
 )
 
-func TestSelectRole(t *testing.T) {
+func TestSelectRole_RoleNames_ReturnsTheOnlyRole(t *testing.T) {
 	t.Parallel()
 	tests := map[string]struct {
 		names   []string

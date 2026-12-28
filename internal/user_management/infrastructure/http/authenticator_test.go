@@ -58,11 +58,19 @@ func validClaims(roles ...string) map[string]any {
 	}
 }
 
+func validClaimsWith(claim string, value any) map[string]any {
+	claims := validClaims("subscriber")
+	claims[claim] = value
+
+	return claims
+}
+
 func TestRequire_ValidToken_PassesTheCallerOn(t *testing.T) {
 	t.Parallel()
 	issuer := testsupport.NewIssuer(t)
 	for _, role := range []string{"administrator", "subscriber"} {
 		t.Run(role, func(t *testing.T) {
+			t.Parallel()
 			token := issuer.Token(t, validClaims("offline_access", role))
 
 			got := serve(t, configFor(issuer), "Bearer "+token)
@@ -103,27 +111,21 @@ func assertProblem(t *testing.T, got result, status int, level string) {
 func TestRequire_UnacceptableToken_Is401AndLogsTheReason(t *testing.T) {
 	t.Parallel()
 	issuer, other := testsupport.NewIssuer(t), testsupport.NewIssuer(t)
-	with := func(claim string, value any) map[string]any {
-		claims := validClaims("subscriber")
-		claims[claim] = value
-		return claims
-	}
 	tests := map[string]struct {
 		authorization string
 		reason        string
 	}{
-		"no header":       {"", "missing token"},
-		"another scheme":  {"Basic YWRhOnNlY3JldA==", "missing token"},
-		"empty token":     {"Bearer ", "missing token"},
-		"not a token":     {"Bearer nonsense", "malformed token"},
-		"expired":         {"Bearer " + issuer.Token(t, with("exp", time.Now().Add(-time.Minute).Unix())), "expired"},
-		"no expiry":       {"Bearer " + issuer.Token(t, with("exp", nil)), "expired"},
-		"bad signature":   {"Bearer " + other.Token(t, with("iss", issuer.URL)), "bad signature"},
-		"wrong issuer":    {"Bearer " + issuer.Token(t, with("iss", "https://elsewhere.example")), "wrong issuer"},
-		"wrong audience":  {"Bearer " + issuer.Token(t, with("aud", "another-api")), "wrong audience"},
-		"not yet valid":   {"Bearer " + issuer.Token(t, with("nbf", time.Now().Add(time.Hour).Unix())), "invalid claims"},
-		"blank subject":   {"Bearer " + issuer.Token(t, with("sub", " ")), "invalid claims"},
-		"malformed roles": {"Bearer " + issuer.Token(t, with("realm_access", "administrator")), "invalid claims"},
+		"no header":      {"", "missing token"},
+		"another scheme": {"Basic YWRhOnNlY3JldA==", "missing token"},
+		"empty token":    {"Bearer ", "missing token"},
+		"not a token":    {"Bearer nonsense", "malformed token"},
+		"expired":        {"Bearer " + issuer.Token(t, validClaimsWith("exp", time.Now().Add(-time.Minute).Unix())), "expired"},
+		"no expiry":      {"Bearer " + issuer.Token(t, validClaimsWith("exp", nil)), "expired"},
+		"bad signature":  {"Bearer " + other.Token(t, validClaimsWith("iss", issuer.URL)), "bad signature"},
+		"wrong issuer":   {"Bearer " + issuer.Token(t, validClaimsWith("iss", "https://elsewhere.example")), "wrong issuer"},
+		"wrong audience": {"Bearer " + issuer.Token(t, validClaimsWith("aud", "another-api")), "wrong audience"},
+		"not yet valid":  {"Bearer " + issuer.Token(t, validClaimsWith("nbf", time.Now().Add(time.Hour).Unix())), "invalid claims"},
+		"blank subject":  {"Bearer " + issuer.Token(t, validClaimsWith("sub", " ")), "invalid claims"},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -156,19 +158,17 @@ func TestRequire_LowercaseScheme_IsAccepted(t *testing.T) {
 func TestRequire_UnacceptableCaller_Is403AndLogsOnlyTheSubject(t *testing.T) {
 	t.Parallel()
 	issuer := testsupport.NewIssuer(t)
-	with := func(claim string, value any) map[string]any {
-		claims := validClaims("subscriber")
-		claims[claim] = value
-		return claims
-	}
 	tests := map[string]map[string]any{
 		"neither role":         validClaims("offline_access"),
-		"no roles":             with("realm_access", nil),
+		"no roles":             validClaimsWith("realm_access", nil),
 		"both roles":           validClaims("administrator", "subscriber"),
-		"no email":             with("email", nil),
-		"email not a string":   with("email", 42),
-		"email with a name":    with("email", "Ada <ada@example.com>"),
-		"email with no domain": with("email", "ada-at-example.com"),
+		"roles not in a list":  validClaimsWith("realm_access", map[string]any{"roles": "administrator"}),
+		"a role not a string":  validClaimsWith("realm_access", map[string]any{"roles": []any{"administrator", 1}}),
+		"access not an object": validClaimsWith("realm_access", "administrator"),
+		"no email":             validClaimsWith("email", nil),
+		"email not a string":   validClaimsWith("email", 42),
+		"email with a name":    validClaimsWith("email", "Ada <ada@example.com>"),
+		"email with no domain": validClaimsWith("email", "ada-at-example.com"),
 	}
 	for name, claims := range tests {
 		t.Run(name, func(t *testing.T) {

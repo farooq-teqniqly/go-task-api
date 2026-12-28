@@ -8,7 +8,7 @@ import (
 	"github.com/farooq-teqniqly/go-task-api/internal/shared_kernel/problem"
 )
 
-func TestWrite_SetsStatusContentTypeAndBody(t *testing.T) {
+func TestWrite_StatusAndDetail_WritesProblemResponse(t *testing.T) {
 	t.Parallel()
 	rec := httptest.NewRecorder()
 
