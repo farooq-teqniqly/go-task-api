@@ -28,6 +28,20 @@ authentication, no roles, and no record of who did what.
 - `task_management` defines its own caller type (user id and role), filled in by `cmd/api`, so
   neither context imports the other.
 
+## Deactivating a user
+
+An administrator turns off the user's **Enabled** switch in Keycloak, or disables the client
+for a service account.
+
+- The user cannot sign in or get new tokens. A token already issued works for up to 5 minutes.
+- Their tasks and audit entries stay, and administrators can still act on the tasks.
+- Enabling the user again restores the same `USER-` id and tasks.
+- Never delete the Keycloak user: a re-created user has a new subject, so gets a new `USER-` id
+  and loses access to the old tasks.
+- The API does not know a user is deactivated: they stay in `GET /users`, and an administrator
+  can still create tasks for them. A deactivated flag in `user_management` is left out until
+  immediate lockout is needed.
+
 ## Authorization
 
 A token must carry exactly one of `administrator` or `subscriber`, otherwise 403.
