@@ -17,11 +17,13 @@ missing() {
   runs="$(gh api --paginate "repos/{owner}/{repo}/commits/$sha/check-runs")" || return 1
   statuses="$(gh api --paginate "repos/{owner}/{repo}/commits/$sha/statuses")" || return 1
 
-  # Both Qodo comments are edited in place, so match the head sha, not the timestamp.
+  # Qodo edits its comments in place and may not review a follow-up push again: "Review updated
+  # until" then stays on the old commit, and only the summary's "Assessed commit" moves. A bare
+  # link to the head is not enough, since finding updates carry one too.
   jq -rs --arg sha "$sha" '
-    [add // [] | .[] | select(.user.type == "Bot" and (.user.login | test("qodo"; "i"))) | .body
-      | select(contains($sha))] as $bodies
-    | (if any($bodies[]; contains("PR Summary by Qodo")) then empty else "Qodo summary" end),
+    [add // [] | .[] | select(.user.type == "Bot" and (.user.login | test("qodo"; "i"))) | .body] as $bodies
+    | (if any($bodies[]; test("Assessed commit <a href=\"[^\"]*/commit/" + $sha)) then empty
+        else "Qodo assessment of \($sha)" end),
       (if any($bodies[]; contains("Code Review by Qodo")) then empty else "Qodo code review" end)
   ' <<<"$comments" || return 1
 

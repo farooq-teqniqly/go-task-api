@@ -12,11 +12,12 @@ GraphQL `projectCards` error.
 ## Each round
 
 1. **Wait.** Run [`wait-for-bots.sh <n>`](wait-for-bots.sh); do not write your own polling
-   loop. It exits 0 once Qodo's summary and code review name the head commit and the checks
-   have completed, whatever their results. It exits 1 after 9 minutes and lists what is
-   missing; give the shell call a 10-minute timeout, and rerun it while something is still
-   expected. Empty findings before it exits 0 do not mean "no findings". `analyze` is skipped
-   on docs-only and fork pull requests by design, and SonarCloud then posts no check.
+   loop. It exits 0 once Qodo has posted a code review and its summary says it assessed
+   the head commit, and the checks have completed, whatever their results. It exits 1 after
+   9 minutes and lists what is missing; give the shell call a 10-minute timeout, and rerun it
+   while something is still expected. Empty findings before it exits 0 do not mean
+   "no findings". `analyze` is skipped on docs-only and fork pull requests by design, and
+   SonarCloud then posts no check.
 2. **Read.** Run [`bot-findings.sh <n>`](bot-findings.sh). It prints, as plain text, every
    inline comment from someone else that you have not replied to, the Qodo, SonarCloud, and
    GitGuardian summary comments, and the check status of the head commit. Qodo's comments are HTML; the script strips the markup,
