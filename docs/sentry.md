@@ -113,6 +113,9 @@ The project exists already. To set it up again, or in another organization:
 A sample rate that is not a number from 0 to 1 stops the API at startup. Sampling applies to
 traces only: every error is sent.
 
+The kind deployment sets these itself, apart from the DSN; see
+[Send errors to Sentry](running-in-kind.md#send-errors-to-sentry).
+
 The compose `api` profile reads these from `.env`. `go run` does not read `.env`, so set
 them in your shell; [See your first issue](#see-your-first-issue) shows how.
 
@@ -205,6 +208,9 @@ Open the project's [Issues](https://teqniqly.sentry.io/issues/) page and select 
 - **Stack trace** ends at the line that logged the error, or that panicked. Go errors carry no
   stack of their own, so this is where the error was reported, not where it was created. Wrap
   errors with context as they travel up, and the message tells you the rest.
+  In the released image, which is built with `-trimpath`, the trace instead ends with two frames
+  in `cmd/api/sentry.go`; the line that logged the error is further down
+  ([#103](https://github.com/farooq-teqniqly/go-task-api/issues/103)).
 - **log** holds the message and attributes, including `request_id`. Search the logs for that id
   to see everything the request did.
 - **Trace** shows the request's duration and status.
@@ -229,8 +235,11 @@ Sentry reads the code from GitHub. This is set up once per project:
 | Repository prefix | empty |
 
 A frame's file path comes from the machine that built the API, so this mapping covers runs
-from that directory. A clone elsewhere needs its own path. The image is built with `-trimpath`
-and will need one too ([#96](https://github.com/farooq-teqniqly/go-task-api/issues/96)).
+from that directory. A clone elsewhere needs its own path.
+
+The image is built with `-trimpath`, so its frames start with the module path instead. Add a
+second mapping for the same repository and branch, with the stack trace prefix
+`github.com/farooq-teqniqly/go-task-api/` and an empty repository prefix.
 
 The code shown is what is on GitHub. If you run changes that are not pushed, line numbers can
 be off.
@@ -271,8 +280,6 @@ Tests do not reach Sentry: they use the SDK's in-memory transport.
 
 ## Not set up yet
 
-- [#96](https://github.com/farooq-teqniqly/go-task-api/issues/96): the kind deployment does
-  not send to Sentry.
 - [#98](https://github.com/farooq-teqniqly/go-task-api/issues/98): database queries are not
   traced.
 - [#99](https://github.com/farooq-teqniqly/go-task-api/issues/99): alerts have not been set up

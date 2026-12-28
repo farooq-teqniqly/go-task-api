@@ -18,13 +18,25 @@ spec:
       automountServiceAccountToken: false
       containers:
         - name: go-task-api
-          image: ghcr.io/farooq-teqniqly/go-task-api:0.3.0
+          image: ghcr.io/farooq-teqniqly/go-task-api:0.4.0
           ports:
             - name: http
               containerPort: 8080
           env:
             - name: LOG_LEVEL
               value: info
+            # Sentry stays off while the DSN is empty. See docs/sentry.md.
+            - name: SENTRY_DSN
+              valueFrom:
+                secretKeyRef:
+                  name: sentry-credentials
+                  key: SENTRY_DSN
+            - name: SENTRY_ENVIRONMENT
+              value: kind
+            # The image is built without Git data, so the release is not detected.
+            # kustomization.yaml replaces this value with the image tag.
+            - name: SENTRY_RELEASE
+              value: from-image-tag
             - name: POSTGRES_USER
               valueFrom:
                 secretKeyRef:

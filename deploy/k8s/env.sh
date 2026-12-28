@@ -63,6 +63,13 @@ else
     KEYCLOAK_ADMIN_PASSWORD GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET KEYCLOAK_TEST_CLIENT_SECRET
 fi
 
+# An empty DSN is valid and leaves Sentry off, so this does not use resolve, which requires a
+# value.
+sentry_dsn=${SENTRY_DSN:-}
+[[ -n $sentry_dsn ]] || sentry_dsn=$(lookup SENTRY_DSN "$root/.env")
+printf 'SENTRY_DSN=%s\n' "$sentry_dsn" >"$root/deploy/k8s/base/sentry.env"
+echo "wrote deploy/k8s/base/sentry.env"
+
 # pgAdmin's login is reachable through a load balancer, so the committed placeholder is refused.
 pgadmin_password=$(resolve PGADMIN_DEFAULT_PASSWORD)
 if [[ $pgadmin_password == change-me ]]; then

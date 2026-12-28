@@ -15,3 +15,23 @@ secretGenerator:
       - postgres.env
     options:
       disableNameSuffixHash: true
+  # sentry.env is gitignored too; copy sentry.env.example to create it. An empty DSN leaves
+  # Sentry off. This Secret keeps the hash suffix, so applying a changed DSN replaces the pod.
+  - name: sentry-credentials
+    envs:
+      - sentry.env
+# Keeps SENTRY_RELEASE equal to the image tag, so a new pin needs no second edit.
+replacements:
+  - source:
+      kind: Deployment
+      name: go-task-api
+      fieldPath: spec.template.spec.containers.[name=go-task-api].image
+      options:
+        delimiter: ":"
+        index: 1
+    targets:
+      - select:
+          kind: Deployment
+          name: go-task-api
+        fieldPaths:
+          - spec.template.spec.containers.[name=go-task-api].env.[name=SENTRY_RELEASE].value

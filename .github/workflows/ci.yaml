@@ -388,13 +388,14 @@ jobs:
           tar -xzf kubeconform.tar.gz kubeconform
           sudo mv kubeconform /usr/local/bin/
 
-      # The base reads postgres.env, which is gitignored, so build it from the example. This
+      # The base reads gitignored env files, so build them from the examples. This
       # exercises the Secret generator and every reference to the generated Secret. Schemas come
       # from the Kubernetes version of the kind nodes in deploy/kind/cluster.yaml.
       - name: Build and validate the kustomize base
         run: |
           cp deploy/k8s/base/postgres.env.example deploy/k8s/base/postgres.env
           cp deploy/keycloak/keycloak.env.example deploy/keycloak/keycloak.env
+          cp deploy/k8s/base/sentry.env.example deploy/k8s/base/sentry.env
           kubectl kustomize deploy/k8s/base > rendered.yaml
           version=$(grep -oE 'kindest/node:v[0-9]+\.[0-9]+\.[0-9]+' deploy/kind/cluster.yaml | head -n 1 | sed 's/.*:v//')
           [ -n "$version" ] || { echo "No kindest/node version in deploy/kind/cluster.yaml." >&2; exit 1; }
