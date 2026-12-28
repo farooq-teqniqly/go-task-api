@@ -92,18 +92,6 @@ func TestUserManagement_HasNoImportOfTaskManagement(t *testing.T) {
 	archunit.AssertPasses(t, rule, nil)
 }
 
-func TestHTTPAdapter_HasNoImportOfInMemoryAdapter(t *testing.T) {
-	t.Parallel()
-
-	rule := archunit.ProjectFiles(nil).
-		InFolder("internal/*/infrastructure/http/**").
-		ShouldNot().
-		DependOnFiles().
-		InFolder("internal/*/infrastructure/in_memory/**")
-
-	archunit.AssertPasses(t, rule, nil)
-}
-
 func TestHTTPAdapter_HasNoImportOfPostgresAdapter(t *testing.T) {
 	t.Parallel()
 

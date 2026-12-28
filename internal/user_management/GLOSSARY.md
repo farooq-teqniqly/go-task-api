@@ -8,6 +8,10 @@ Who the API's users are and what they may do.
 A person or **Service account** known to the API, with its own permanent id and exactly one **Role**.
 _Avoid_: Account, username
 
+**Identity**:
+Who an identity provider says a caller is: a subject at an issuer. Each **User** has one.
+_Avoid_: Login, credential
+
 **Role**:
 What a **User** is allowed to do: either **Administrator** or **Subscriber**, never both and never neither.
 _Avoid_: Permission, group

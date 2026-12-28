@@ -1,0 +1,242 @@
+package postgres_test
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"os"
+	"sync"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/farooq-teqniqly/go-task-api/internal/shared_kernel/migrate"
+	"github.com/farooq-teqniqly/go-task-api/internal/testsupport"
+	"github.com/farooq-teqniqly/go-task-api/internal/user_management/domain"
+	"github.com/farooq-teqniqly/go-task-api/internal/user_management/infrastructure/postgres"
+)
+
+var template *testsupport.Template
+
+func TestMain(m *testing.M) {
+	os.Exit(testsupport.RunMain(m, func(pg *testsupport.Postgres) {
+		var err error
+		template, err = pg.NewTemplate(context.Background(), func(ctx context.Context, db *sql.DB) error {
+			return migrate.Apply(ctx, db, postgres.Schema, postgres.Migrations())
+		})
+		if err != nil {
+			panic(err) // a template that cannot be built leaves nothing to test against
+		}
+	}))
+}
+
+const (
+	issuer = "https://id.example/realms/go-task-api"
+	email  = domain.Email("ada@example.com")
+)
+
+func openPool(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+	pool, err := pgxpool.New(context.Background(), template.NewDatabase(t))
+	if err != nil {
+		t.Fatalf("opening pool: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	return pool
+}
+
+func mustIdentity(t *testing.T, issuer, subject string) domain.Identity {
+	t.Helper()
+	identity, err := domain.NewIdentity(issuer, subject)
+	if err != nil {
+		t.Fatalf("NewIdentity returned error %v", err)
+	}
+	return identity
+}
+
+func mustRecord(t *testing.T, repo *postgres.UserRepository, identity domain.Identity, email domain.Email) domain.UserID {
+	t.Helper()
+	id, err := repo.Record(context.Background(), identity, email)
+	if err != nil {
+		t.Fatalf("Record returned error %v", err)
+	}
+	return id
+}
+
+type storedUser struct {
+	id, issuer, subject string
+	email               domain.Email
+}
+
+func storedUsers(t *testing.T, pool *pgxpool.Pool) []storedUser {
+	t.Helper()
+	rows, err := pool.Query(context.Background(), "SELECT id, issuer, subject, email FROM user_management.users")
+	if err != nil {
+		t.Fatalf("reading users: %v", err)
+	}
+	defer rows.Close()
+
+	var users []storedUser
+	for rows.Next() {
+		var u storedUser
+		if err := rows.Scan(&u.id, &u.issuer, &u.subject, &u.email); err != nil {
+			t.Fatalf("reading users: %v", err)
+		}
+		users = append(users, u)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("reading users: %v", err)
+	}
+	return users
+}
+
+func TestUserRepository_Record_FirstSighting_CreatesUser(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		email domain.Email
+	}{
+		{name: "person", email: email},
+		{name: "service account without email", email: ""},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			pool := openPool(t)
+			repo := postgres.NewUserRepository(pool)
+
+			id := mustRecord(t, repo, mustIdentity(t, issuer, "abc"), tc.email)
+
+			want := storedUser{id: id.String(), issuer: issuer, subject: "abc", email: tc.email}
+			if got := storedUsers(t, pool); id.IsZero() || len(got) != 1 || got[0] != want {
+				t.Errorf("stored users = %v, want [%v] with a non-zero id", got, want)
+			}
+		})
+	}
+}
+
+func TestUserRepository_Record_LaterSighting_ReturnsSameIDAndKeepsLatestEmail(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		later domain.Email
+	}{
+		{name: "same email", later: email},
+		{name: "changed email", later: "ada@new.example.com"},
+		{name: "email removed", later: ""},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			pool := openPool(t)
+			repo := postgres.NewUserRepository(pool)
+			identity := mustIdentity(t, issuer, "abc")
+			first := mustRecord(t, repo, identity, email)
+
+			again := mustRecord(t, repo, identity, tc.later)
+
+			if again != first {
+				t.Errorf("second id = %q, want %q", again, first)
+			}
+			if got := storedUsers(t, pool); len(got) != 1 || got[0].email != tc.later {
+				t.Errorf("stored users = %v, want one with email %q", got, tc.later)
+			}
+		})
+	}
+}
+
+func TestUserRepository_Record_DifferentIdentity_CreatesAnotherUser(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name            string
+		issuer, subject string
+	}{
+		{name: "other subject", issuer: issuer, subject: "xyz"},
+		{name: "same subject at another issuer", issuer: "https://other.example", subject: "abc"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			repo := postgres.NewUserRepository(openPool(t))
+			first := mustRecord(t, repo, mustIdentity(t, issuer, "abc"), email)
+
+			other := mustRecord(t, repo, mustIdentity(t, tc.issuer, tc.subject), email)
+
+			if other == first {
+				t.Errorf("both identities got id %q", first)
+			}
+		})
+	}
+}
+
+func TestUserRepository_Record_ConcurrentFirstSightings_CreatesOneUser(t *testing.T) {
+	t.Parallel()
+	const workers = 20
+	pool := openPool(t)
+	repo := postgres.NewUserRepository(pool)
+	identity := mustIdentity(t, issuer, "abc")
+	ids := make([]domain.UserID, workers)
+	errs := make([]error, workers)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := range workers {
+		wg.Go(func() {
+			<-start
+			ids[i], errs[i] = repo.Record(context.Background(), identity, email)
+		})
+	}
+
+	close(start)
+	wg.Wait()
+
+	if err := errors.Join(errs...); err != nil {
+		t.Fatalf("Record returned errors %v", err)
+	}
+	users := storedUsers(t, pool)
+	if len(users) != 1 {
+		t.Fatalf("stored users = %v, want one", users)
+	}
+	for _, id := range ids {
+		if id.String() != users[0].id {
+			t.Errorf("returned id %q, want %q", id, users[0].id)
+		}
+	}
+}
+
+func TestUserRepository_Record_Rejected_ReturnsErrorAndStoresNothing(t *testing.T) {
+	t.Parallel()
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	tests := []struct {
+		name     string
+		ctx      context.Context
+		identity domain.Identity
+		want     error
+	}{
+		{name: "zero identity", ctx: context.Background(), want: domain.ErrIdentityRequired},
+		{name: "cancelled context", ctx: cancelled, identity: mustIdentity(t, issuer, "abc"), want: context.Canceled},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			pool := openPool(t)
+
+			id, err := postgres.NewUserRepository(pool).Record(tc.ctx, tc.identity, email)
+
+			if !errors.Is(err, tc.want) || !id.IsZero() {
+				t.Errorf("Record = (%q, %v), want a zero id and %v", id, err, tc.want)
+			}
+			if got := storedUsers(t, pool); len(got) != 0 {
+				t.Errorf("stored users = %v, want none", got)
+			}
+		})
+	}
+}
