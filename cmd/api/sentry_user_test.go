@@ -34,13 +34,9 @@ func TestNewHandler_SignedInRequest_SentryEventsCarryOnlyTheUserID(t *testing.T)
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			issuer := testsupport.NewIssuer(t)
-			db, closeStore, err := openStore(context.Background(), envWith(pg.NewDatabase(t)), 5*time.Second)
-			if err != nil {
-				t.Fatalf("openStore: %v", err)
-			}
-			t.Cleanup(closeStore)
+			db := openPanickingStore(t)
 			cfg := userhttp.Config{Issuer: issuer.URL, Audience: audience, KeysURL: issuer.KeysURL}
-			handler, err := newHandler(testNow, panickingUserList{db}, cfg, slog.Default())
+			handler, err := newHandler(testNow, db, cfg, slog.Default())
 			if err != nil {
 				t.Fatalf("newHandler: %v", err)
 			}
@@ -48,28 +44,48 @@ func TestNewHandler_SignedInRequest_SentryEventsCarryOnlyTheUserID(t *testing.T)
 			r := httptest.NewRequestWithContext(ctx, http.MethodGet, tt.path, nil)
 			r.Header.Set("Authorization", "Bearer "+tokenFor(t, issuer, "ada", tt.role))
 
-			func() {
-				defer func() {
-					if panicked := recover() != nil; panicked != tt.wantPanic {
-						t.Errorf("panicked = %v, want %v", panicked, tt.wantPanic)
-					}
-				}()
-				sentryMiddleware(handler).ServeHTTP(httptest.NewRecorder(), r)
-			}()
+			panicked := servePanics(sentryMiddleware(handler), r)
 			client.Flush(sentryFlushTimeout)
 
-			users, err := db.ListUsers(t.Context())
+			if panicked != tt.wantPanic {
+				t.Errorf("panicked = %v, want %v", panicked, tt.wantPanic)
+			}
+			users, err := db.store.ListUsers(t.Context())
 			if err != nil || len(users) != 1 {
 				t.Fatalf("ListUsers = %v, %v, want the caller", users, err)
 			}
-			event := eventOfType(t, transport.Events(), tt.eventType)
-			if got, want := event.User.ID, users[0].ID().String(); got != want {
-				t.Errorf("user id = %q, want %q", got, want)
-			}
-			if u := event.User; u.Email != "" || u.Username != "" || u.Name != "" || u.IPAddress != "" || len(u.Data) != 0 {
-				t.Errorf("user = %+v, want only the id", u)
-			}
+			assertOnlyUserID(t, eventOfType(t, transport.Events(), tt.eventType).User, users[0].ID().String())
 		})
+	}
+}
+
+// openPanickingStore returns a store over an empty database whose user list panics.
+func openPanickingStore(t *testing.T) panickingUserList {
+	t.Helper()
+	db, closeStore, err := openStore(context.Background(), envWith(pg.NewDatabase(t)), 5*time.Second)
+	if err != nil {
+		t.Fatalf("openStore: %v", err)
+	}
+	t.Cleanup(closeStore)
+
+	return panickingUserList{db}
+}
+
+// servePanics serves r and reports whether handler panicked.
+func servePanics(handler http.Handler, r *http.Request) (panicked bool) {
+	defer func() { panicked = recover() != nil }()
+	handler.ServeHTTP(httptest.NewRecorder(), r)
+
+	return false
+}
+
+func assertOnlyUserID(t *testing.T, got sentry.User, id string) {
+	t.Helper()
+	if got.ID != id {
+		t.Errorf("user id = %q, want %q", got.ID, id)
+	}
+	if got.Email != "" || got.Username != "" || got.Name != "" || got.IPAddress != "" || len(got.Data) != 0 {
+		t.Errorf("user = %+v, want only the id", got)
 	}
 }
 
