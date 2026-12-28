@@ -26,7 +26,7 @@ func serve(t *testing.T, cfg userhttp.Config, authorization string) result {
 	t.Helper()
 
 	var logs bytes.Buffer
-	auth, err := userhttp.NewAuthenticator(cfg, slog.New(slog.NewTextHandler(&logs, nil)))
+	auth, err := userhttp.NewAuthenticator(cfg, slog.New(slog.NewTextHandler(&logs, nil)), time.Now)
 	if err != nil {
 		t.Fatalf("NewAuthenticator: %v", err)
 	}
@@ -256,7 +256,7 @@ func TestNewAuthenticator_IncompleteConfig_ReturnsError(t *testing.T) {
 			cfg := complete
 			blank(&cfg)
 
-			_, err := userhttp.NewAuthenticator(cfg, slog.Default())
+			_, err := userhttp.NewAuthenticator(cfg, slog.Default(), time.Now)
 
 			if !errors.Is(err, userhttp.ErrInvalidConfig) {
 				t.Errorf("error = %v", err)
@@ -268,7 +268,7 @@ func TestNewAuthenticator_IncompleteConfig_ReturnsError(t *testing.T) {
 func TestNewAuthenticator_NilLogger_ReturnsError(t *testing.T) {
 	t.Parallel()
 
-	_, err := userhttp.NewAuthenticator(userhttp.Config{Issuer: "i", Audience: "a", KeysURL: "k"}, nil)
+	_, err := userhttp.NewAuthenticator(userhttp.Config{Issuer: "i", Audience: "a", KeysURL: "k"}, nil, time.Now)
 
 	if !errors.Is(err, userhttp.ErrLoggerRequired) {
 		t.Errorf("error = %v", err)
@@ -285,7 +285,7 @@ func TestRequire_ClientGoneWhileFetchingKeys_IsNotLoggedAsAnError(t *testing.T) 
 	cfg := configFor(issuer)
 	cfg.KeysURL = slow.URL
 	var logs bytes.Buffer
-	auth, err := userhttp.NewAuthenticator(cfg, slog.New(slog.NewTextHandler(&logs, nil)))
+	auth, err := userhttp.NewAuthenticator(cfg, slog.New(slog.NewTextHandler(&logs, nil)), time.Now)
 	if err != nil {
 		t.Fatalf("NewAuthenticator: %v", err)
 	}
@@ -325,5 +325,107 @@ func TestRequire_LargeKeyEndpointError_IsTruncatedInTheLog(t *testing.T) {
 	// A cut through a character would be logged as an escaped byte.
 	if strings.Contains(got.logs, `\x`) {
 		t.Errorf("logs = %q, want whole characters", got.logs)
+	}
+}
+
+func TestNewAuthenticator_NilClock_ReturnsError(t *testing.T) {
+	t.Parallel()
+
+	_, err := userhttp.NewAuthenticator(userhttp.Config{Issuer: "i", Audience: "a", KeysURL: "k"}, slog.Default(), nil)
+
+	if !errors.Is(err, userhttp.ErrClockRequired) {
+		t.Errorf("error = %v", err)
+	}
+}
+
+// longLived is one Authenticator with a clock the test moves. The clock drives only the key
+// cache; token expiry still follows the real one.
+type longLived struct {
+	handler nethttp.Handler
+	now     time.Time
+}
+
+func newLongLived(t *testing.T, issuer *testsupport.Issuer) *longLived {
+	t.Helper()
+
+	l := &longLived{now: time.Now()}
+	auth, err := userhttp.NewAuthenticator(configFor(issuer), slog.New(slog.DiscardHandler), func() time.Time { return l.now })
+	if err != nil {
+		t.Fatalf("NewAuthenticator: %v", err)
+	}
+	l.handler = auth.Require(nethttp.HandlerFunc(func(nethttp.ResponseWriter, *nethttp.Request) {}))
+
+	return l
+}
+
+func (l *longLived) expect(t *testing.T, token string, status int) {
+	t.Helper()
+
+	req := httptest.NewRequest(nethttp.MethodGet, "/tasks", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec := httptest.NewRecorder()
+	l.handler.ServeHTTP(rec, req)
+	if rec.Code != status {
+		t.Errorf("status = %d, want %d", rec.Code, status)
+	}
+}
+
+func TestRequire_RepeatedBadTokens_FetchKeysOncePerInterval(t *testing.T) {
+	t.Parallel()
+	issuer, other := testsupport.NewIssuer(t), testsupport.NewIssuer(t)
+	forged := other.Token(t, map[string]any{"iss": issuer.URL})
+	auth := newLongLived(t, issuer)
+
+	for range 5 {
+		auth.expect(t, forged, nethttp.StatusUnauthorized)
+	}
+
+	if got := issuer.Fetches(); got != 1 {
+		t.Errorf("fetches = %d, want 1", got)
+	}
+	auth.now = auth.now.Add(10 * time.Second)
+	auth.expect(t, forged, nethttp.StatusUnauthorized)
+	if got := issuer.Fetches(); got != 2 {
+		t.Errorf("fetches after the interval = %d, want 2", got)
+	}
+}
+
+func TestRequire_RotatedKey_IsAcceptedAfterTheInterval(t *testing.T) {
+	t.Parallel()
+	issuer := testsupport.NewIssuer(t)
+	auth := newLongLived(t, issuer)
+	auth.expect(t, issuer.Token(t, validClaims("subscriber")), nethttp.StatusOK)
+	issuer.Rotate(t)
+
+	auth.now = auth.now.Add(10 * time.Second)
+
+	auth.expect(t, issuer.Token(t, validClaims("subscriber")), nethttp.StatusOK)
+}
+
+func TestRequire_RemovedKey_IsRefusedOnceTheCacheExpires(t *testing.T) {
+	t.Parallel()
+	issuer := testsupport.NewIssuer(t)
+	auth := newLongLived(t, issuer)
+	token := issuer.Token(t, validClaims("subscriber"))
+	auth.expect(t, token, nethttp.StatusOK)
+	issuer.Rotate(t)
+
+	auth.now = auth.now.Add(10 * time.Minute)
+
+	auth.expect(t, token, nethttp.StatusUnauthorized)
+}
+
+func TestRequire_IssuerDownAfterTheCacheExpires_KeepsAcceptingKnownKeys(t *testing.T) {
+	t.Parallel()
+	issuer := testsupport.NewIssuer(t)
+	auth := newLongLived(t, issuer)
+	token := issuer.Token(t, validClaims("subscriber"))
+	auth.expect(t, token, nethttp.StatusOK)
+	issuer.TakeDown()
+
+	for range 3 {
+		auth.now = auth.now.Add(10 * time.Minute)
+
+		auth.expect(t, token, nethttp.StatusOK)
 	}
 }

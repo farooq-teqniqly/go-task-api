@@ -16,15 +16,13 @@ import (
 	"github.com/farooq-teqniqly/go-task-api/internal/shared_kernel/problem"
 )
 
-// keyFetchTimeout bounds one fetch of the signing keys. It stays under the server's write
-// timeout, so that a request held up by the fetch can still be answered.
-const keyFetchTimeout = 5 * time.Second
-
 var (
 	// ErrInvalidConfig is returned by NewAuthenticator when a Config field is blank.
 	ErrInvalidConfig = errors.New("issuer, audience and keys URL are all required")
 	// ErrLoggerRequired is returned by NewAuthenticator when the logger is nil.
 	ErrLoggerRequired = errors.New("logger is required")
+	// ErrClockRequired is returned by NewAuthenticator when the clock is nil.
+	ErrClockRequired = errors.New("clock is required")
 )
 
 // Config says which tokens an Authenticator accepts.
@@ -47,8 +45,11 @@ type Authenticator struct {
 }
 
 // NewAuthenticator returns an Authenticator that accepts tokens for cfg. It fetches no keys:
-// the first request that needs them does, and they are cached from then on.
-func NewAuthenticator(cfg Config, logger *slog.Logger) (*Authenticator, error) {
+// the first request that needs them does. now is the clock of the key cache: keys are
+// fetched again after 10 minutes, and no more often than every 10 seconds, so a key the
+// issuer adds or removes can take that long to be noticed. Keys that cannot be refreshed
+// stay trusted.
+func NewAuthenticator(cfg Config, logger *slog.Logger, now func() time.Time) (*Authenticator, error) {
 	for _, value := range []string{cfg.Issuer, cfg.Audience, cfg.KeysURL} {
 		if strings.TrimSpace(value) == "" {
 			return nil, ErrInvalidConfig
@@ -57,10 +58,11 @@ func NewAuthenticator(cfg Config, logger *slog.Logger) (*Authenticator, error) {
 	if logger == nil {
 		return nil, ErrLoggerRequired
 	}
-	// go-oidc takes the HTTP client, like HttpClient in .NET, from the context.
-	ctx := oidc.ClientContext(context.Background(), &nethttp.Client{Timeout: keyFetchTimeout})
+	if now == nil {
+		return nil, ErrClockRequired
+	}
 
-	return &Authenticator{config: cfg, keys: oidc.NewRemoteKeySet(ctx, cfg.KeysURL), logger: logger}, nil
+	return &Authenticator{config: cfg, keys: newExpiringKeySet(cfg.KeysURL, now), logger: logger}, nil
 }
 
 // Require runs next only for a request with an acceptable token, with the Caller in the
