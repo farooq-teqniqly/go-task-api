@@ -20,6 +20,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+. (Join-Path $PSScriptRoot 'forward.ps1')
 
 function Assert-Success([string]$What) {
     if ($LASTEXITCODE -ne 0) { throw "$What failed (exit code $LASTEXITCODE)." }
@@ -86,7 +87,7 @@ if (-not (Get-Process -Name cloud-provider-kind -ErrorAction SilentlyContinue)) 
         Start-Process pwsh -Verb RunAs -ArgumentList '-NoExit', '-Command', "`"$command`""
     }
     else {
-        Write-Warning 'Run "sudo cloud-provider-kind" in another terminal.'
+        throw 'Run "sudo cloud-provider-kind" in another terminal, then run this script again.'
     }
 }
 
@@ -95,7 +96,11 @@ if (-not (Get-Process -Name cloud-provider-kind -ErrorAction SilentlyContinue)) 
 $forwardUrl = 'http://localhost:8081/realms/go-task-api'
 $script:forward = $null
 Wait-Until 'Keycloak on localhost:8081 (if this times out, check that the port is free)' {
-    if (Test-Url $forwardUrl) { return $true }
+    if (Test-Url $forwardUrl) {
+        # Another server on the port, such as the compose Keycloak, would answer too.
+        if (Get-KeycloakForward) { return $true }
+        throw 'Port 8081 is served by something other than the port-forward to kind. Stop it and run this script again.'
+    }
     if (-not $script:forward -or $script:forward.HasExited) {
         $window = @{}
         if ($IsWindows) { $window.WindowStyle = 'Minimized' }

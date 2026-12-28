@@ -172,17 +172,20 @@ In PowerShell 7, from the repo root (from another shell, `pwsh deploy/up.ps1`):
 cloud-provider-kind and a port-forward to Keycloak on `localhost:8081`, waits until they answer,
 and prints the API and pgAdmin addresses. It leaves what is already running alone, so you can run
 it again. Stop a compose Keycloak first (`podman compose down`): it uses the same port, and the
-script would take it for the one in kind.
+script stops with an error when something else answers there.
 
 On Windows, cloud-provider-kind must run as administrator, so the script opens it in its own
 window after a UAC prompt. Without that, the Service can still get an `EXTERNAL-IP`, but the
-tunnel to the address does not come up and every request to it times out. On macOS and Linux, run
-`sudo cloud-provider-kind` in another terminal and leave it running; the script does not start it.
+tunnel to the address does not come up and every request to it times out. On macOS and Linux the
+script does not start it: run `sudo cloud-provider-kind` in another terminal and leave it running.
+If it is not running, the script stops and asks for it.
 
 [`down.ps1`](../deploy/down.ps1) stops the port-forward, cloud-provider-kind and the kind nodes,
 runs `compose down` for every profile, and removes leftover Testcontainers containers, so do not
 run it during a test run. It keeps the cluster's data and the compose volumes. `-WhatIf` lists
-what it would do. On macOS and Linux, stop cloud-provider-kind with Ctrl+C first.
+what it would do. On macOS and Linux, stop cloud-provider-kind with Ctrl+C first. One
+cloud-provider-kind serves every kind cluster on the machine, so stopping it also cuts off the
+load balancers of any other cluster.
 
 The scripts were run on Windows 11 with Podman; they have not been run on macOS or Linux.
 
@@ -314,5 +317,5 @@ To use it again, set it up from [Create the cluster](#create-the-cluster).
 | `failed to init node with kubeadm` ... `old API spec` | The node image is newer than this kind release supports. Use the pinned image. |
 | `ErrImagePull` for a `localhost/...` image | The image was not loaded. Repeat `podman save` and `kind load`. |
 | Requests to `EXTERNAL-IP` time out, but the pod is ready and its probes pass | cloud-provider-kind is not running (the Service keeps its last `EXTERNAL-IP`) or, on Windows, is not running as administrator, in which case it logs `error setting up tunnels`. Stop it if it is running, then run [`up.ps1`](#start-and-stop) and use the address it prints. The probes run inside the cluster, so they pass either way. |
-| `up.ps1` times out waiting for Keycloak | Something else holds port 8081. Free it and run the script again. |
+| `up.ps1` reports that port 8081 is served by something else, or times out waiting for Keycloak | Something else holds port 8081, such as the compose Keycloak or a port-forward you started yourself. Stop it and run the script again. |
 | 421 | See [Probes and the Host check](#probes-and-the-host-check). |

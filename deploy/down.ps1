@@ -10,7 +10,8 @@ Start everything again with up.ps1.
 
 Containers that do not belong to this repo, kind or Testcontainers are left alone.
 Testcontainers ones are removed whichever project started them, so do not run this during a
-test run.
+test run. One cloud-provider-kind serves every kind cluster on the machine, so stopping it also
+cuts off the load balancers of any other cluster.
 
 .PARAMETER DeleteCluster
 Delete the kind cluster instead of stopping it. Its database and Keycloak users are lost.
@@ -28,28 +29,44 @@ param(
 
 Set-StrictMode -Version Latest
 $script:failed = $false
+. (Join-Path $PSScriptRoot 'forward.ps1')
 
 function Invoke-Step([string]$Target, [string]$Action, [scriptblock]$Command) {
     if (-not $PSCmdlet.ShouldProcess($Target, $Action)) { return }
 
     Write-Host "${Action}: $Target"
     $global:LASTEXITCODE = 0
-    & $Command
-    if ($LASTEXITCODE -ne 0) {
-        Write-Warning "$Action failed for $Target (exit code $LASTEXITCODE)."
+    # A failed step must not keep the later ones from running.
+    try {
+        & $Command
+        if ($LASTEXITCODE -ne 0) { throw "exit code $LASTEXITCODE" }
+    }
+    catch {
+        Write-Warning "$Action failed for ${Target}: $_"
         $script:failed = $true
     }
 }
 
-function Get-Container([string]$Filter) {
-    @(podman ps --all --filter $Filter --format '{{.Names}}')
+function Assert-Stopped([int]$Id) {
+    Wait-Process -Id $Id -Timeout 10 -ErrorAction SilentlyContinue
+    if (Get-Process -Id $Id -ErrorAction SilentlyContinue) { throw 'the process is still running' }
 }
 
-foreach ($process in @(Get-Process -Name kubectl -ErrorAction SilentlyContinue |
-        Where-Object { $_.CommandLine -match 'port-forward service/keycloak' })) {
+function Get-Container([string]$Filter) {
+    $names = @(podman ps --all --filter $Filter --format '{{.Names}}')
+    if ($LASTEXITCODE -ne 0) {
+        # An empty result here would read as nothing to clean up.
+        Write-Warning "Listing containers with $Filter failed (exit code $LASTEXITCODE)."
+        $script:failed = $true
+    }
+    $names
+}
+
+foreach ($process in @(Get-KeycloakForward)) {
     Invoke-Step "Keycloak port-forward (PID $($process.Id))" 'Stop' {
         # A kubectl shim and its child both match, and stopping one can end the other.
         Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+        Assert-Stopped $process.Id
     }
 }
 
@@ -64,10 +81,7 @@ foreach ($process in @(Get-Process -Name cloud-provider-kind -ErrorAction Silent
             # It runs as administrator on Windows, so stopping it needs elevation too.
             Start-Process taskkill -ArgumentList '/PID', $process.Id, '/F' -Verb RunAs -Wait
         }
-        if (Get-Process -Id $process.Id -ErrorAction SilentlyContinue) {
-            Write-Warning 'cloud-provider-kind is still running.'
-            $script:failed = $true
-        }
+        Assert-Stopped $process.Id
     }
 }
 
@@ -91,9 +105,13 @@ else {
     }
 }
 
-Invoke-Step 'compose services' 'Stop' {
-    $compose = Join-Path $PSScriptRoot '..' 'compose.yaml'
-    podman compose --file $compose --profile api --profile tools down
+# Compose needs the credentials in compose.yaml even to stop, and a kind-only setup has none, so
+# run it only when there is something to stop.
+if (Get-Container 'label=com.docker.compose.project=go-task-api') {
+    Invoke-Step 'compose services' 'Stop' {
+        $compose = Join-Path $PSScriptRoot '..' 'compose.yaml'
+        podman compose --file $compose --profile api --profile tools down
+    }
 }
 
 foreach ($name in Get-Container 'label=org.testcontainers=true') {
