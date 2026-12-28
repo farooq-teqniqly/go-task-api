@@ -511,6 +511,7 @@ func (b *syncBuffer) String() string {
 	return b.buf.String()
 }
 
+// Reset empties the buffer, so a test can discard what was logged before the step it checks.
 func (b *syncBuffer) Reset() {
 	b.mu.Lock()
 	defer b.mu.Unlock()

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -31,7 +32,8 @@ func oneConnectionPool(t *testing.T, threshold time.Duration) (*pgxpool.Pool, *s
 	return pool, logs
 }
 
-// holdConnection takes the pool's only connection and returns a function that gives it back.
+// holdConnection takes the pool's only connection and returns a function that gives it back. The
+// test's cleanup gives it back too, before pool.Close, which would otherwise wait for it forever.
 func holdConnection(t *testing.T, pool *pgxpool.Pool, logs *syncBuffer) func() {
 	t.Helper()
 	conn, err := pool.Acquire(t.Context())
@@ -39,8 +41,10 @@ func holdConnection(t *testing.T, pool *pgxpool.Pool, logs *syncBuffer) func() {
 		t.Fatalf("holding the connection: %v", err)
 	}
 	logs.Reset()
+	release := sync.OnceFunc(conn.Release)
+	t.Cleanup(release)
 
-	return conn.Release
+	return release
 }
 
 func TestConnectPool_AcquireWaitsPastThreshold_WarnsOnce(t *testing.T) {
@@ -70,8 +74,7 @@ func TestConnectPool_AcquireWaitsPastThreshold_WarnsOnce(t *testing.T) {
 func TestConnectPool_AcquireFailsWhileWaiting_WarnsOnce(t *testing.T) {
 	t.Parallel()
 	pool, logs := oneConnectionPool(t, time.Minute)
-	release := holdConnection(t, pool, logs)
-	defer release()
+	holdConnection(t, pool, logs)
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
 
@@ -176,8 +179,7 @@ func TestOpenStore_SlowAcquireThresholdOutOfRange_ReturnsError(t *testing.T) {
 func TestConnectPool_WarningFromARequest_CarriesItsRequestID(t *testing.T) {
 	t.Parallel()
 	pool, logs := oneConnectionPool(t, 25*time.Millisecond)
-	release := holdConnection(t, pool, logs)
-	defer release()
+	holdConnection(t, pool, logs)
 	handler := requestid.Middleware(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 50*time.Millisecond)
 		defer cancel()
