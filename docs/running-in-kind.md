@@ -96,7 +96,7 @@ support package; a test fails if it does not.
 The API reports to [Sentry](sentry.md) when `deploy/k8s/base/sentry.env` holds a DSN. The file
 is gitignored and must exist, but the DSN may be empty, which leaves Sentry off.
 
-`bash deploy/k8s/env.sh` writes it from `SENTRY_DSN`, exported or in `.env`. It also rewrites
+`bash deploy/k8s/env.sh` writes it from `SENTRY_DSN`, exported or in `.env`; an exported empty value leaves Sentry off. It also rewrites
 the other env files, as [above](#create-the-database-secret). To write only this one, copy the
 example and set the DSN:
 

@@ -64,9 +64,12 @@ else
 fi
 
 # An empty DSN is valid and leaves Sentry off, so this does not use resolve, which requires a
-# value.
-sentry_dsn=${SENTRY_DSN:-}
-[[ -n $sentry_dsn ]] || sentry_dsn=$(lookup SENTRY_DSN "$root/.env")
+# value. An exported empty value wins over .env, to turn Sentry off.
+if [[ -n ${SENTRY_DSN+set} ]]; then
+  sentry_dsn=$SENTRY_DSN
+else
+  sentry_dsn=$(lookup SENTRY_DSN "$root/.env")
+fi
 printf 'SENTRY_DSN=%s\n' "$sentry_dsn" >"$root/deploy/k8s/base/sentry.env"
 echo "wrote deploy/k8s/base/sentry.env"
 
