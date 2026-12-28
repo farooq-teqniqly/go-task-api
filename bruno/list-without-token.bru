@@ -10,9 +10,8 @@ get {
   auth: none
 }
 
-script:pre-request {
-  // The collection's script, which runs first, may have added the service account's token.
-  req.deleteHeader("Authorization");
+vars:pre-request {
+  anonymous: true
 }
 
 tests {

@@ -97,8 +97,8 @@ Underscores in package names (`task_management`, `user_management`) are intentio
 `CLAUDE-baseline.md`.
 
 The `task_management` context is implemented end to end: domain, Postgres repository,
-and HTTP handler, wired in `cmd/api/main.go`. `shared_kernel/domainid`, `requestid`, `accesslog` and `safeheaders` are implemented and
-tested too. `user_management` has its domain, its Postgres repository, which records who has signed in,
+and HTTP handler, wired in `cmd/api/main.go`. `shared_kernel/domainid`, `requestid`, `logcontext`, `accesslog` and `safeheaders` are
+implemented and tested too. `user_management` has its domain, its Postgres repository, which records who has signed in,
 and middleware that verifies bearer tokens. `cmd/api` puts that sign-in in front of every task route
 and hands the signed-in user to `task_management`.
 
@@ -107,7 +107,8 @@ rules and guidelines that keep it in shape), see [Architecture](architecture.md)
 
 ## Running the API
 
-The API needs a Postgres, so start the [dev database](#using-postgres) first. Then:
+The API needs a Postgres, and a Keycloak to get tokens for task requests;
+`podman compose up -d` starts [both](#using-postgres). Then:
 
 ```sh
 DATABASE_URL='postgres://tasks:change-me@127.0.0.1:5432/tasks?sslmode=disable' go run ./cmd/api

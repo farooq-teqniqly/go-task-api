@@ -42,7 +42,7 @@ internal/
     infrastructure/postgres/         storage adapter: Postgres repository and the context's migrations
   user_management/                   bounded context: sign-in in front of the task routes
     domain/                          user id, identity, repository interface (port)
-    infrastructure/http/             bearer token verification, no handlers yet
+    infrastructure/http/             bearer token verification and recording the signed-in user
     infrastructure/postgres/         storage adapter: Postgres repository and the context's migrations
   shared_kernel/domainid/            technical building block every context may import
   shared_kernel/requestid/           request id middleware and log handler, also shared

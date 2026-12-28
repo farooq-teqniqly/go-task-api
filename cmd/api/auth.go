@@ -58,7 +58,7 @@ func taskCaller(logger *slog.Logger, next http.Handler) http.Handler {
 		caller, err := toCaller(r)
 		if err != nil {
 			logger.ErrorContext(r.Context(), "translating the signed-in user", "error", err)
-			problem.Write(w, r, http.StatusInternalServerError, "an unexpected error occurred")
+			problem.Write(w, r, http.StatusInternalServerError, problem.InternalDetail)
 			return
 		}
 		next.ServeHTTP(w, r.WithContext(taskhttp.NewContext(r.Context(), caller)))

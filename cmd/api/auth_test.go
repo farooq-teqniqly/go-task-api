@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -12,7 +11,6 @@ import (
 	"regexp"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/farooq-teqniqly/go-task-api/internal/testsupport"
 )
@@ -24,9 +22,7 @@ type apiResponse struct {
 	body   string
 }
 
-func send(t *testing.T, h http.Handler, method, target string, headers map[string]string, body string) apiResponse {
-	t.Helper()
-
+func send(h http.Handler, method, target string, headers map[string]string, body string) apiResponse {
 	req := httptest.NewRequest(method, target, strings.NewReader(body))
 	for name, value := range headers {
 		req.Header.Set(name, value)
@@ -44,7 +40,7 @@ func bearer(token string) map[string]string {
 func createTask(t *testing.T, h http.Handler, token string) (id, ownerID string) {
 	t.Helper()
 
-	got := send(t, h, http.MethodPost, "/tasks", bearer(token), `{"title":"mine"}`)
+	got := send(h, http.MethodPost, "/tasks", bearer(token), `{"title":"mine"}`)
 	if got.status != http.StatusCreated {
 		t.Fatalf("POST /tasks = %d, want 201; body = %s", got.status, got.body)
 	}
@@ -76,7 +72,7 @@ func TestNewHandler_TaskRoutesWithoutAToken_Return401(t *testing.T) {
 		t.Run(tt.method+" "+tt.target, func(t *testing.T) {
 			t.Parallel()
 
-			got := send(t, h, tt.method, tt.target,
+			got := send(h, tt.method, tt.target,
 				map[string]string{"X-Owner-ID": "USER-7K2QXM9PZT"}, `{"title":"spoofed"}`)
 
 			if got.status != http.StatusUnauthorized {
@@ -112,8 +108,8 @@ func TestNewHandler_AnotherUsersTask_LooksMissing(t *testing.T) {
 			other := bearer(tokenFor(t, issuer, "other-"+role, role))
 			other["X-Owner-ID"] = owner
 
-			got := send(t, h, http.MethodGet, "/tasks/"+id, other, "")
-			list := send(t, h, http.MethodGet, "/tasks", other, "")
+			got := send(h, http.MethodGet, "/tasks/"+id, other, "")
+			list := send(h, http.MethodGet, "/tasks", other, "")
 
 			if got.status != http.StatusNotFound {
 				t.Errorf("GET another's task = %d, want 404", got.status)
@@ -139,7 +135,6 @@ func TestRun_AuthenticatedRequests_LogTheUserIDAndNoEmail(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- run(ctx, ln, h, logger, false) }()
 	token := tokenFor(t, issuer, "ada", "subscriber")
-	client := &http.Client{Timeout: 10 * time.Second}
 
 	var owner string
 	for range 2 {
@@ -152,9 +147,8 @@ func TestRun_AuthenticatedRequests_LogTheUserIDAndNoEmail(t *testing.T) {
 		}
 		owner = task.OwnerID
 	}
-	client.CloseIdleConnections()
 	cancel()
-	if err := <-done; err != nil && err != io.EOF {
+	if err := <-done; err != nil {
 		t.Fatalf("run() error = %v", err)
 	}
 
@@ -221,7 +215,7 @@ func TestNewHandler_UserCannotBeRecorded_Returns500AndLogsAnError(t *testing.T) 
 		t.Fatalf("dropping the users table: %v", err)
 	}
 
-	got := send(t, h, http.MethodGet, "/tasks", bearer(tokenFor(t, issuer, "ada", "subscriber")), "")
+	got := send(h, http.MethodGet, "/tasks", bearer(tokenFor(t, issuer, "ada", "subscriber")), "")
 
 	if got.status != http.StatusInternalServerError || !strings.Contains(logs.String(), "level=ERROR") {
 		t.Errorf("status = %d, log = %q; want 500 and an error entry", got.status, logs.String())

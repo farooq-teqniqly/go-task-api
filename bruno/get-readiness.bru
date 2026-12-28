@@ -10,6 +10,10 @@ get {
   auth: none
 }
 
+vars:pre-request {
+  anonymous: true
+}
+
 tests {
   test("returns 200 with no body and no token", function () {
     expect(res.status).to.equal(200);

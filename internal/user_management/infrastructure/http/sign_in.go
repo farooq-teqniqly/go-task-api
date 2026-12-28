@@ -90,5 +90,5 @@ func (s *SignIn) recordFailed(w nethttp.ResponseWriter, r *nethttp.Request, err 
 		return
 	}
 	s.auth.logger.ErrorContext(r.Context(), "recording the user failed", "error", err)
-	problem.Write(w, r, nethttp.StatusInternalServerError, "an unexpected error occurred")
+	problem.Write(w, r, nethttp.StatusInternalServerError, problem.InternalDetail)
 }

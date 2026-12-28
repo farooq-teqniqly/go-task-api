@@ -10,8 +10,6 @@ import (
 	"github.com/farooq-teqniqly/go-task-api/internal/task_management/domain"
 )
 
-const internalDetail = "an unexpected error occurred"
-
 var (
 	// errBadBody marks a request body that is not the JSON the endpoint expects.
 	errBadBody = errors.New("request body must be a JSON object with a title")
@@ -65,5 +63,5 @@ func fail(w nethttp.ResponseWriter, r *nethttp.Request, err error) {
 	}
 
 	slog.ErrorContext(r.Context(), "request failed", "method", r.Method, "path", r.URL.Path, "error", err)
-	problem.Write(w, r, nethttp.StatusInternalServerError, internalDetail)
+	problem.Write(w, r, nethttp.StatusInternalServerError, problem.InternalDetail)
 }

@@ -41,13 +41,13 @@ func envWith(databaseURL string) func(string) string {
 func TestOpenStore_DatabaseURLUnset_ReturnsError(t *testing.T) {
 	t.Parallel()
 
-	repo, _, err := openStore(context.Background(), envWith(""), time.Second)
+	db, _, err := openStore(context.Background(), envWith(""), time.Second)
 
 	if err == nil || !strings.Contains(err.Error(), "DATABASE_URL is required") {
 		t.Errorf("openStore() error = %v, want one saying DATABASE_URL is required", err)
 	}
-	if repo != nil {
-		t.Errorf("repository = %T, want nil", repo)
+	if db != nil {
+		t.Errorf("store = %T, want nil", db)
 	}
 }
 
@@ -76,13 +76,13 @@ func TestOpenStore_DatabaseURLSet_ServesTasksFromPostgresAcrossRestart(t *testin
 
 func handlerOverPostgres(t *testing.T, dsn string, issuer *testsupport.Issuer, logger *slog.Logger) http.Handler {
 	t.Helper()
-	repo, closeRepo, err := openStore(context.Background(), envWith(dsn), 5*time.Second)
+	db, closeStore, err := openStore(context.Background(), envWith(dsn), 5*time.Second)
 	if err != nil {
 		t.Fatalf("openStore() error = %v", err)
 	}
-	t.Cleanup(closeRepo)
+	t.Cleanup(closeStore)
 	cfg := userhttp.Config{Issuer: issuer.URL, Audience: "go-task-api", KeysURL: issuer.KeysURL}
-	h, err := newHandler(testNow, repo, cfg, logger)
+	h, err := newHandler(testNow, db, cfg, logger)
 	if err != nil {
 		t.Fatalf("newHandler() error = %v", err)
 	}
@@ -114,11 +114,11 @@ func TestOpenStore_DatabaseUnreachable_ReturnsErrorWithinWindow(t *testing.T) {
 	t.Parallel()
 	started := time.Now()
 
-	repo, _, err := openStore(context.Background(),
+	db, _, err := openStore(context.Background(),
 		envWith("postgres://postgres:x@127.0.0.1:1/postgres?sslmode=disable"), 600*time.Millisecond)
 
-	if err == nil || repo != nil {
-		t.Fatalf("openStore() = %v, %v; want nil repository and an error", repo, err)
+	if err == nil || db != nil {
+		t.Fatalf("openStore() = %v, %v; want nil store and an error", db, err)
 	}
 	if !strings.Contains(err.Error(), "database") {
 		t.Errorf("error = %q, want it to say the database could not be reached", err)
@@ -166,10 +166,10 @@ func TestOpenStore_MigrationFails_ReturnsErrorAndNoRepository(t *testing.T) {
 	dsn := pg.NewDatabase(t)
 	tamperWithAppliedMigration(t, dsn)
 
-	repo, _, err := openStore(context.Background(), envWith(dsn), 5*time.Second)
+	db, _, err := openStore(context.Background(), envWith(dsn), 5*time.Second)
 
-	if err == nil || repo != nil {
-		t.Fatalf("openStore() = %v, %v; want nil repository and an error", repo, err)
+	if err == nil || db != nil {
+		t.Fatalf("openStore() = %v, %v; want nil store and an error", db, err)
 	}
 	if !strings.Contains(err.Error(), "migrat") {
 		t.Errorf("error = %q, want it to mention the migration", err)

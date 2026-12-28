@@ -29,8 +29,9 @@ script:pre-request {
 
   // A run without a browser, such as CI, passes a service account's token instead of
   // signing in with Google: bru run --env-var accessToken=...
+  // A request that checks what happens without a token sets the "anonymous" variable.
   const accessToken = bru.getEnvVar("accessToken");
-  if (accessToken) {
+  if (accessToken && !bru.getRequestVar("anonymous")) {
     req.setHeader("Authorization", "Bearer " + accessToken);
   }
 }

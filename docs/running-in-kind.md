@@ -97,7 +97,9 @@ support package; a test fails if it does not.
 ## Deploy
 
 The image tag in [`deployment.yaml`](../deploy/k8s/base/deployment.yaml) is the first release that
-requires Postgres (0.2.0). To run your own code instead, see [Run your own code](#run-your-own-code).
+requires Postgres (0.2.0). That release predates sign-in: it takes no tokens and trusts whatever
+owner a client names. Until a later release, [run your own code](#run-your-own-code) right after
+applying the manifests.
 
 ```sh
 kubectl apply -k deploy/k8s/base
