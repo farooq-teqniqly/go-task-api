@@ -137,22 +137,31 @@ with the `kind` environment. The Service's address changes whenever cloud-provid
 restarts, so read it from the cluster on each run instead of storing it:
 
 The collection signs in with Google through Keycloak, so keep
-`kubectl port-forward service/keycloak 8081:8080` running; the CLI cannot sign in, so give it a
-token as described in [End-to-end tests with Bruno](developer-onboarding.md#end-to-end-tests-with-bruno),
-or use the app. The API in kind accepts the `go-task-api` realm; for a test service account, set
-`OIDC_ISSUER` and `OIDC_KEYS_URL` to the `go-task-api-test` realm with `kubectl set env`.
+`kubectl port-forward service/keycloak 8081:8080` running. The app signs in for you. The CLI
+cannot, so it needs a test service account's token, and the API, which accepts the `go-task-api`
+realm in kind, must be switched to the test realm first:
+
+```sh
+kubectl set env deployment/go-task-api \
+  OIDC_ISSUER=http://localhost:8081/realms/go-task-api-test \
+  OIDC_KEYS_URL=http://keycloak:8080/realms/go-task-api-test/protocol/openid-connect/certs
+kubectl rollout status deployment/go-task-api
+```
+
+Then get `TOKEN` as in [Running the API](developer-onboarding.md#running-the-api), with the
+`KEYCLOAK_TEST_CLIENT_SECRET` from `deploy/keycloak/keycloak.env`, and pass it:
 
 ```sh
 cd bruno
-bru run --env kind --env-var baseUrl=http://$(kubectl get service go-task-api -o jsonpath='{.status.loadBalancer.ingress[0].ip}'):8080
+bru run --env kind --env-var "accessToken=$TOKEN" --env-var baseUrl=http://$(kubectl get service go-task-api -o jsonpath='{.status.loadBalancer.ingress[0].ip}'):8080
 ```
 
-In PowerShell:
+In PowerShell, with the token in `$token`:
 
 ```powershell
 $ip = kubectl get service go-task-api -o jsonpath='{.status.loadBalancer.ingress[0].ip}'
 if (-not $ip) { throw 'EXTERNAL-IP is still pending; is cloud-provider-kind running?' }
-bru run --env kind --env-var baseUrl=http://${ip}:8080
+bru run --env kind --env-var "accessToken=$token" --env-var baseUrl=http://${ip}:8080
 ```
 
 [`kind.bru`](../bruno/environments/kind.bru) holds a placeholder `baseUrl`, so a run without

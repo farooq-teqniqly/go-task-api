@@ -19,5 +19,10 @@ func (r UserCreated) UserID() UserID { return r.ID }
 // UserID returns the known user's id.
 func (r UserKnown) UserID() UserID { return r.ID }
 
-func (UserCreated) isRecording() {}
-func (UserKnown) isRecording()   {}
+func (UserCreated) isRecording() {
+	// Marker method: it only makes this type a Recording.
+}
+
+func (UserKnown) isRecording() {
+	// Marker method: it only makes this type a Recording.
+}

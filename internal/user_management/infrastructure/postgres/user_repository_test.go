@@ -300,3 +300,26 @@ func TestUserRepository_Record_StoreFailure_ReturnsError(t *testing.T) {
 		})
 	}
 }
+
+// Sign-in records every request, so a sighting that changes nothing must not write.
+func TestUserRepository_Record_UnchangedSighting_LeavesTheRowAlone(t *testing.T) {
+	t.Parallel()
+	pool := openPool(t)
+	repo := postgres.NewUserRepository(pool)
+	identity := mustIdentity(t, issuer, "abc")
+	first := mustRecord(t, repo, identity, mustEmail(t, address))
+	// xmin names the transaction that wrote the row's current version.
+	version := func() (v string) {
+		if err := pool.QueryRow(context.Background(), "SELECT xmin::text FROM user_management.users").Scan(&v); err != nil {
+			t.Fatalf("reading the row version: %v", err)
+		}
+		return v
+	}
+	before := version()
+
+	again := mustRecord(t, repo, identity, mustEmail(t, address))
+
+	if after := version(); again != first || after != before {
+		t.Errorf("second sighting = %q with row version %s, want %q with %s", again, after, first, before)
+	}
+}
