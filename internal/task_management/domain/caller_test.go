@@ -42,27 +42,30 @@ func TestNewCaller_Arguments_ReturnsCallerOrError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseRole: %v", err)
 	}
+	email := mustEmail(t, "ada@example.com")
 	tests := []struct {
 		name    string
 		id      domain.OwnerID
+		email   domain.Email
 		role    domain.Role
 		wantErr error
 	}{
-		{"both given", id, role, nil},
-		{"zero id", domain.OwnerID{}, role, domain.ErrOwnerIDRequired},
-		{"zero role", id, domain.Role{}, domain.ErrRoleRequired},
+		{"all given", id, email, role, nil},
+		{"zero id", domain.OwnerID{}, email, role, domain.ErrOwnerIDRequired},
+		{"zero email", id, domain.Email{}, role, domain.ErrEmailRequired},
+		{"zero role", id, email, domain.Role{}, domain.ErrRoleRequired},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			caller, err := domain.NewCaller(tt.id, tt.role)
+			caller, err := domain.NewCaller(tt.id, tt.email, tt.role)
 
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("NewCaller() error = %v, want %v", err, tt.wantErr)
 			}
-			if tt.wantErr == nil && (caller.ID() != tt.id || caller.Role() != tt.role) {
+			if tt.wantErr == nil && (caller.ID() != tt.id || caller.Email() != tt.email || caller.Role() != tt.role) {
 				t.Errorf("NewCaller() = %v", caller)
 			}
 		})
@@ -88,7 +91,7 @@ func TestCaller_Scope_ByRole_ReturnsWhatTheCallerMayActOn(t *testing.T) {
 			if err != nil {
 				t.Fatalf("ParseRole: %v", err)
 			}
-			caller, err := domain.NewCaller(self, role)
+			caller, err := domain.NewCaller(self, mustEmail(t, "ada@example.com"), role)
 			if err != nil {
 				t.Fatalf("NewCaller: %v", err)
 			}

@@ -54,11 +54,22 @@ var problemRules = []problemRule{
 	{domain.ErrTitleInvalid, nethttp.StatusBadRequest, domain.ErrTitleInvalid.Error()},
 }
 
-// fail writes the problem response for err. A cancelled request (the client went away) is
+// fail writes the problem response for err. An audit entry that cannot be written is logged
+// at Error and answered with 500. Otherwise a cancelled request (the client went away) is
 // not a server fault, so it is logged at Info and answered with 503, which no one is left to
 // read. Any other error no rule matches is a server fault: it is logged and the client sees
 // only a generic 500.
 func fail(w nethttp.ResponseWriter, r *nethttp.Request, err error) {
+	// First, because an audit write cut short by the client going away must still be logged
+	// with its action and task: a commit whose answer was lost may have stored the change.
+	var auditErr *domain.AuditError
+	if errors.As(err, &auditErr) {
+		slog.ErrorContext(r.Context(), "writing the audit entry failed",
+			"action", auditErr.Action.String(), "task_id", auditErr.TaskID.String(), "error", auditErr.Err)
+		problem.Write(w, r, nethttp.StatusInternalServerError, problem.InternalDetail)
+		return
+	}
+
 	// Both must hold: a store that cancels its own work while the request is live is a fault.
 	if errors.Is(err, context.Canceled) && errors.Is(r.Context().Err(), context.Canceled) {
 		slog.InfoContext(r.Context(), "request cancelled", "method", r.Method, "path", r.URL.Path)

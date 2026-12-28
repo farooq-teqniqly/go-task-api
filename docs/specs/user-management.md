@@ -1,6 +1,7 @@
 # User management: authentication, authorization and audit
 
-Status: agreed design; [delivery](#delivery) steps 1 to 3 are implemented. Terms are defined in the
+Status: agreed design; [delivery](#delivery) steps 1 to 3 are implemented, and step 4 for
+successful changes; reads, refusals and not-found lookups are not audited yet. Terms are defined in the
 [glossary map](../../GLOSSARY-MAP.md).
 
 ## Problem
@@ -29,7 +30,7 @@ be any owner. There was no authentication, no roles, and no record of who did wh
   first request ([ADR 0004](../adr/0004-api-owns-user-ids.md)). Roles are not stored.
 - Every user has an email, service accounts included. One without a valid email address is not
   allowed.
-- `task_management` defines its own caller type (user id and role), filled in by `cmd/api`, so
+- `task_management` defines its own caller type (user id, email and role), filled in by `cmd/api`, so
   neither context imports the other.
 
 ## Deactivating a user

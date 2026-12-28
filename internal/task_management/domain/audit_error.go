@@ -1,0 +1,20 @@
+package domain
+
+import "fmt"
+
+// AuditError is the failure to write an audit entry. The change it was written with shares its
+// transaction, so neither is stored without the other. If the failure is a commit whose answer
+// was lost, both may have been stored.
+type AuditError struct {
+	Action Action
+	TaskID TaskID
+	Err    error
+}
+
+// Error says which entry could not be written, and why.
+func (e *AuditError) Error() string {
+	return fmt.Sprintf("auditing %s of task %s: %v", e.Action, e.TaskID, e.Err)
+}
+
+// Unwrap returns the underlying failure, for errors.Is and errors.As.
+func (e *AuditError) Unwrap() error { return e.Err }

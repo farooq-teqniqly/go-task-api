@@ -29,17 +29,20 @@ func NewTaskRepository(pool *pgxpool.Pool) *TaskRepository { return &TaskReposit
 // Ping reports whether the database answers, for the API's readiness check.
 func (r *TaskRepository) Ping(ctx context.Context) error { return r.pool.Ping(ctx) }
 
-// Add stores task. It returns domain.ErrTaskRequired if task is nil or has no id, and
+// Add stores task and audits attempt. It returns domain.ErrTaskRequired if task is nil or has no id, and
 // domain.ErrDuplicateTask if a task with that id is already stored.
-func (r *TaskRepository) Add(ctx context.Context, task *domain.Task) error {
-	if err := ctx.Err(); err != nil {
+func (r *TaskRepository) Add(ctx context.Context, task *domain.Task, attempt domain.Attempt) error {
+	if err := checkWrite(ctx, task, attempt); err != nil {
 		return err
 	}
-	if task == nil || task.ID().IsZero() {
-		return domain.ErrTaskRequired
-	}
 
-	_, err := r.pool.Exec(ctx,
+	return r.audited(ctx, task.ID(), attempt, func(tx pgx.Tx) (string, error) {
+		return task.OwnerID().String(), insertTask(ctx, tx, task)
+	})
+}
+
+func insertTask(ctx context.Context, tx pgx.Tx, task *domain.Task) error {
+	_, err := tx.Exec(ctx,
 		"INSERT INTO "+Schema+".tasks (id, title, status, owner_id, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6)",
 		task.ID().String(), task.Title().String(), task.Status().String(), task.OwnerID().String(),
 		task.CreatedAt(), task.UpdatedAt())
@@ -53,18 +56,45 @@ func (r *TaskRepository) Add(ctx context.Context, task *domain.Task) error {
 	return nil
 }
 
-// Save replaces the stored task that has the same id and owner, last write wins. It returns
+// Save replaces the stored task that has the same id and owner, last write wins, and audits
+// attempt. It returns
 // domain.ErrTaskRequired if task is nil or has no id, and domain.ErrTaskNotFound if there is
 // no such stored task, so a deleted task is never recreated. The creation time never changes.
-func (r *TaskRepository) Save(ctx context.Context, task *domain.Task) error {
-	if err := ctx.Err(); err != nil {
+func (r *TaskRepository) Save(ctx context.Context, task *domain.Task, attempt domain.Attempt) error {
+	if err := checkWrite(ctx, task, attempt); err != nil {
 		return err
 	}
-	if task == nil || task.ID().IsZero() {
-		return domain.ErrTaskRequired
+
+	return r.audited(ctx, task.ID(), attempt, func(tx pgx.Tx) (string, error) {
+		return task.OwnerID().String(), updateTask(ctx, tx, task)
+	})
+}
+
+// RecordAttempt audits an attempt that left task as it was. It returns domain.ErrTaskRequired
+// if task is nil or has no id, and domain.ErrTaskNotFound if the task has been deleted since
+// it was read, so that no success is recorded after its deletion.
+func (r *TaskRepository) RecordAttempt(ctx context.Context, task *domain.Task, attempt domain.Attempt) error {
+	if err := checkWrite(ctx, task, attempt); err != nil {
+		return err
 	}
 
-	tag, err := r.pool.Exec(ctx,
+	return r.audited(ctx, task.ID(), attempt, func(tx pgx.Tx) (string, error) {
+		return task.OwnerID().String(), holdTask(ctx, tx, task)
+	})
+}
+
+// holdTask checks that task is still stored, and keeps it from being deleted until tx ends.
+func holdTask(ctx context.Context, tx pgx.Tx, task *domain.Task) error {
+	tag, err := tx.Exec(ctx, "SELECT 1 FROM "+Schema+".tasks WHERE id = $1 AND owner_id = $2 FOR SHARE",
+		task.ID().String(), task.OwnerID().String())
+	if err != nil {
+		return fmt.Errorf("checking task %s: %w", task.ID(), err)
+	}
+	return requireOneRow(tag)
+}
+
+func updateTask(ctx context.Context, tx pgx.Tx, task *domain.Task) error {
+	tag, err := tx.Exec(ctx,
 		"UPDATE "+Schema+".tasks SET title = $3, status = $4, updated_at = $5 WHERE id = $1 AND owner_id = $2",
 		task.ID().String(), task.OwnerID().String(), task.Title().String(), task.Status().String(),
 		task.UpdatedAt())
@@ -74,10 +104,11 @@ func (r *TaskRepository) Save(ctx context.Context, task *domain.Task) error {
 	return requireOneRow(tag)
 }
 
-// Delete removes the task in scope with the given id. It returns domain.ErrOwnerIDRequired if
-// scope names no owner and domain.ErrTaskNotFound if there is no such task.
-func (r *TaskRepository) Delete(ctx context.Context, scope domain.Scope, id domain.TaskID) error {
-	if err := ctx.Err(); err != nil {
+// Delete removes the task in scope with the given id and audits attempt. It returns
+// domain.ErrOwnerIDRequired if scope names no owner and domain.ErrTaskNotFound if there is no
+// such task.
+func (r *TaskRepository) Delete(ctx context.Context, scope domain.Scope, id domain.TaskID, attempt domain.Attempt) error {
+	if err := checkAttempt(ctx, attempt); err != nil {
 		return err
 	}
 	condition, args, err := within(scope, id.String())
@@ -85,11 +116,17 @@ func (r *TaskRepository) Delete(ctx context.Context, scope domain.Scope, id doma
 		return err
 	}
 
-	tag, err := r.pool.Exec(ctx, "DELETE FROM "+Schema+".tasks WHERE id = $1 AND "+condition, args...)
-	if err != nil {
-		return fmt.Errorf("deleting task %s: %w", id, err)
-	}
-	return requireOneRow(tag)
+	return r.audited(ctx, id, attempt, func(tx pgx.Tx) (string, error) {
+		var owner string
+		err := tx.QueryRow(ctx, "DELETE FROM "+Schema+".tasks WHERE id = $1 AND "+condition+" RETURNING owner_id", args...).Scan(&owner)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", domain.ErrTaskNotFound
+		}
+		if err != nil {
+			return "", fmt.Errorf("deleting task %s: %w", id, err)
+		}
+		return owner, nil
+	})
 }
 
 // GetByID returns the task in scope with the given id. It returns domain.ErrOwnerIDRequired if
@@ -161,6 +198,28 @@ func within(scope domain.Scope, args ...any) (string, []any, error) {
 	default:
 		return "", nil, domain.ErrOwnerIDRequired
 	}
+}
+
+// checkAttempt rejects a write before it touches storage.
+func checkAttempt(ctx context.Context, attempt domain.Attempt) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if attempt.IsZero() {
+		return domain.ErrAttemptRequired
+	}
+	return nil
+}
+
+// checkWrite is checkAttempt for a write that is given its task.
+func checkWrite(ctx context.Context, task *domain.Task, attempt domain.Attempt) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if task == nil || task.ID().IsZero() {
+		return domain.ErrTaskRequired
+	}
+	return checkAttempt(ctx, attempt)
 }
 
 func requireOneRow(tag pgconn.CommandTag) error {
