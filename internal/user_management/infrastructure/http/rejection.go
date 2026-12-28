@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	nethttp "net/http"
+	"strings"
 
 	"github.com/farooq-teqniqly/go-task-api/internal/user_management/domain"
 )
@@ -20,6 +21,19 @@ const (
 	reasonAudience      = "wrong audience"
 	reasonInvalidClaims = "invalid claims"
 )
+
+// maxCauseBytes bounds the logged cause of a failed key fetch, which holds the whole body
+// of the key endpoint's response, such as a proxy's error page.
+const maxCauseBytes = 500
+
+// truncate cuts s to maxCauseBytes, saying that it did.
+func truncate(s string) string {
+	if len(s) <= maxCauseBytes {
+		return s
+	}
+	// The cut can split a character, whose leftover bytes are dropped.
+	return strings.ToValidUTF8(s[:maxCauseBytes], "") + " (truncated)"
+}
 
 // rejection is the response to a request that is not let through, and its log entry.
 type rejection struct {
@@ -50,7 +64,7 @@ func unavailable(ctx context.Context, cause error) *rejection {
 		status: nethttp.StatusServiceUnavailable,
 		detail: "the token cannot be checked right now",
 		level:  level,
-		attrs:  []slog.Attr{slog.Any("error", cause)},
+		attrs:  []slog.Attr{slog.String("error", truncate(cause.Error()))},
 	}
 }
 

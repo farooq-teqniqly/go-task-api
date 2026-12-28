@@ -300,3 +300,30 @@ func TestRequire_ClientGoneWhileFetchingKeys_IsNotLoggedAsAnError(t *testing.T) 
 		t.Errorf("logs = %q, want level INFO", got)
 	}
 }
+
+func TestRequire_LargeKeyEndpointError_IsTruncatedInTheLog(t *testing.T) {
+	t.Parallel()
+	issuer := testsupport.NewIssuer(t)
+	proxy := httptest.NewServer(nethttp.HandlerFunc(func(w nethttp.ResponseWriter, _ *nethttp.Request) {
+		nethttp.Error(w, strings.Repeat("é", 10_000), nethttp.StatusBadGateway)
+	}))
+	t.Cleanup(proxy.Close)
+	cfg := configFor(issuer)
+	cfg.KeysURL = proxy.URL
+
+	got := serve(t, cfg, "Bearer "+issuer.Token(t, validClaims("subscriber")))
+
+	assertProblem(t, got, nethttp.StatusServiceUnavailable, "ERROR")
+	if len(got.logs) > 1000 {
+		t.Errorf("log entry is %d bytes", len(got.logs))
+	}
+	for _, want := range []string{"502 Bad Gateway", "(truncated)"} {
+		if !strings.Contains(got.logs, want) {
+			t.Errorf("logs = %q, want %q", got.logs, want)
+		}
+	}
+	// A cut through a character would be logged as an escaped byte.
+	if strings.Contains(got.logs, `\x`) {
+		t.Errorf("logs = %q, want whole characters", got.logs)
+	}
+}
