@@ -1,6 +1,6 @@
 # User management: authentication, authorization and audit
 
-Status: agreed design; all [delivery](#delivery) steps are implemented. Terms are defined in the
+Status: implemented and released in v0.3.0. Terms are defined in the
 [glossary map](../../GLOSSARY-MAP.md).
 
 ## Problem
