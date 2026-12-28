@@ -108,10 +108,7 @@ func updateTask(ctx context.Context, tx pgx.Tx, task *domain.Task) error {
 // domain.ErrOwnerIDRequired if scope names no owner and domain.ErrTaskNotFound if there is no
 // such task.
 func (r *TaskRepository) Delete(ctx context.Context, scope domain.Scope, id domain.TaskID, attempt domain.Attempt) error {
-	if err := checkAttempt(ctx, attempt); err != nil {
-		return err
-	}
-	condition, args, err := within(scope, id.String())
+	condition, args, err := oneTaskCondition(ctx, scope, attempt, id)
 	if err != nil {
 		return err
 	}
@@ -135,7 +132,7 @@ func (r *TaskRepository) Delete(ctx context.Context, scope domain.Scope, id doma
 func (r *TaskRepository) GetByID(ctx context.Context, scope domain.Scope, id domain.TaskID,
 	attempt domain.Attempt,
 ) (*domain.Task, error) {
-	condition, args, err := readCondition(ctx, scope, attempt, id.String())
+	condition, args, err := oneTaskCondition(ctx, scope, attempt, id)
 	if err != nil {
 		return nil, err
 	}
@@ -160,7 +157,7 @@ func (r *TaskRepository) GetByID(ctx context.Context, scope domain.Scope, id dom
 func (r *TaskRepository) GetForChange(ctx context.Context, scope domain.Scope, id domain.TaskID,
 	attempt domain.Attempt,
 ) (*domain.Task, error) {
-	condition, args, err := readCondition(ctx, scope, attempt, id.String())
+	condition, args, err := oneTaskCondition(ctx, scope, attempt, id)
 	if err != nil {
 		return nil, err
 	}
@@ -235,7 +232,20 @@ func queryTasks(ctx context.Context, tx pgx.Tx, condition string, args []any) ([
 	return tasks, nil
 }
 
-// readCondition is checkAttempt and within, for a read.
+// oneTaskCondition is readCondition for the task with the given id. It rejects a zero id, so
+// that no entry is written about no task.
+func oneTaskCondition(ctx context.Context, scope domain.Scope, attempt domain.Attempt, id domain.TaskID) (string, []any, error) {
+	condition, args, err := readCondition(ctx, scope, attempt, id.String())
+	if err != nil {
+		return "", nil, err
+	}
+	if id.IsZero() {
+		return "", nil, domain.ErrTaskRequired
+	}
+	return condition, args, nil
+}
+
+// readCondition is checkAttempt and within.
 func readCondition(ctx context.Context, scope domain.Scope, attempt domain.Attempt, args ...any) (string, []any, error) {
 	if err := checkAttempt(ctx, attempt); err != nil {
 		return "", nil, err

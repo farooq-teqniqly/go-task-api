@@ -10,8 +10,8 @@ var (
 	ErrTaskNotFound = errors.New("task not found")
 	// ErrDuplicateTask is returned by Add when a task with the same id is already stored.
 	ErrDuplicateTask = errors.New("task already exists")
-	// ErrTaskRequired is returned by Add and Save when the task is nil or has no identity,
-	// as a zero-value Task does.
+	// ErrTaskRequired is returned when a task is nil or has no identity, as a zero-value Task
+	// does, or a TaskID is the zero value.
 	ErrTaskRequired = errors.New("task is required")
 )
 
@@ -34,7 +34,7 @@ var (
 // Every method returns the context's error, without touching storage, if ctx is done.
 // Reads and deletes take a Scope: a task outside it is reported as ErrTaskNotFound, the
 // same as a missing one, and a nil Scope or a SingleOwner without an owner is rejected with
-// ErrOwnerIDRequired.
+// ErrOwnerIDRequired. A zero TaskID is rejected with ErrTaskRequired.
 type TaskRepository interface {
 	// Add stores a new task. It returns ErrTaskRequired if task is nil or has no id, and
 	// ErrDuplicateTask if a task with that id is already stored.
