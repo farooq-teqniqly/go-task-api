@@ -11,6 +11,8 @@ authentication, no roles, and no record of who did what.
 ## Identity and login
 
 - Keycloak handles login and roles ([ADR 0003](../adr/0003-keycloak-is-the-identity-provider.md)).
+- The API has its own realm, `go-task-api`. Keycloak's `master` realm is only for managing
+  Keycloak.
 - People sign in with Google. An administrator creates each user in Keycloak and assigns the
   role by hand; a Google account that was not pre-created is refused. No default role.
 - Developers get tokens through Bruno (authorization code with PKCE). Access tokens last
@@ -28,7 +30,7 @@ authentication, no roles, and no record of who did what.
 
 ## Authorization
 
-A token must carry exactly one of `task_administrator` or `task_subscriber`, otherwise 403.
+A token must carry exactly one of `administrator` or `subscriber`, otherwise 403.
 A missing or invalid token is 401.
 
 | Action | Subscriber | Administrator |
@@ -81,7 +83,7 @@ are in the audit, so they get no log line of their own.
 
 1. Go integration tests: a fake token issuer signs test JWTs, against real Postgres. This
    covers the authorization table, audit entries and bad tokens.
-2. A few end-to-end tests against real Keycloak with a test realm of three service accounts
+2. A few end-to-end tests against real Keycloak with a separate `go-task-api-test` realm of three service accounts
    (two subscribers, one administrator).
 3. Manual Google login through Bruno.
 

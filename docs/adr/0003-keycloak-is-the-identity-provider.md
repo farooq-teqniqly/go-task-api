@@ -5,6 +5,10 @@ passwords. We run Keycloak, which brokers Google login and owns users' roles; th
 validates the tokens it issues. Automated tests and programs use Keycloak service accounts
 (client credentials), so the API accepts no other kind of credential.
 
+The API has a dedicated realm, `go-task-api`, and automated tests use a second one,
+`go-task-api-test`, so test accounts never exist beside real users. Neither is Keycloak's
+`master` realm, which is only for managing Keycloak.
+
 ## Considered Options
 
 - **Validate Google ID tokens directly.** One less service to run, but Google tokens carry no
