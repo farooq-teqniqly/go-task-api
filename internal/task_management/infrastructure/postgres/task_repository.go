@@ -74,36 +74,36 @@ func (r *TaskRepository) Save(ctx context.Context, task *domain.Task) error {
 	return requireOneRow(tag)
 }
 
-// Delete removes the owner's task with the given id. It returns domain.ErrOwnerIDRequired if
-// owner is the zero value and domain.ErrTaskNotFound if there is no such task.
-func (r *TaskRepository) Delete(ctx context.Context, owner domain.OwnerID, id domain.TaskID) error {
+// Delete removes the task in scope with the given id. It returns domain.ErrOwnerIDRequired if
+// scope names no owner and domain.ErrTaskNotFound if there is no such task.
+func (r *TaskRepository) Delete(ctx context.Context, scope domain.Scope, id domain.TaskID) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if owner.IsZero() {
-		return domain.ErrOwnerIDRequired
+	condition, args, err := within(scope, id.String())
+	if err != nil {
+		return err
 	}
 
-	tag, err := r.pool.Exec(ctx,
-		"DELETE FROM "+Schema+".tasks WHERE id = $1 AND owner_id = $2", id.String(), owner.String())
+	tag, err := r.pool.Exec(ctx, "DELETE FROM "+Schema+".tasks WHERE id = $1 AND "+condition, args...)
 	if err != nil {
 		return fmt.Errorf("deleting task %s: %w", id, err)
 	}
 	return requireOneRow(tag)
 }
 
-// GetByID returns the owner's task with the given id. It returns domain.ErrOwnerIDRequired if
-// owner is the zero value and domain.ErrTaskNotFound if there is no such task.
-func (r *TaskRepository) GetByID(ctx context.Context, owner domain.OwnerID, id domain.TaskID) (*domain.Task, error) {
+// GetByID returns the task in scope with the given id. It returns domain.ErrOwnerIDRequired if
+// scope names no owner and domain.ErrTaskNotFound if there is no such task.
+func (r *TaskRepository) GetByID(ctx context.Context, scope domain.Scope, id domain.TaskID) (*domain.Task, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if owner.IsZero() {
-		return nil, domain.ErrOwnerIDRequired
+	condition, args, err := within(scope, id.String())
+	if err != nil {
+		return nil, err
 	}
 
-	row := r.pool.QueryRow(ctx,
-		"SELECT "+columns+" FROM "+Schema+".tasks WHERE id = $1 AND owner_id = $2", id.String(), owner.String())
+	row := r.pool.QueryRow(ctx, "SELECT "+columns+" FROM "+Schema+".tasks WHERE id = $1 AND "+condition, args...)
 	task, err := scanTask(row)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, domain.ErrTaskNotFound
@@ -114,18 +114,18 @@ func (r *TaskRepository) GetByID(ctx context.Context, owner domain.OwnerID, id d
 	return task, nil
 }
 
-// List returns the owner's tasks in the order they were added, or an empty slice if there are
-// none. It returns domain.ErrOwnerIDRequired if owner is the zero value.
-func (r *TaskRepository) List(ctx context.Context, owner domain.OwnerID) ([]*domain.Task, error) {
+// List returns the tasks in scope in the order they were added, or an empty slice if there are
+// none. It returns domain.ErrOwnerIDRequired if scope names no owner.
+func (r *TaskRepository) List(ctx context.Context, scope domain.Scope) ([]*domain.Task, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if owner.IsZero() {
-		return nil, domain.ErrOwnerIDRequired
+	condition, args, err := within(scope)
+	if err != nil {
+		return nil, err
 	}
 
-	rows, err := r.pool.Query(ctx,
-		"SELECT "+columns+" FROM "+Schema+".tasks WHERE owner_id = $1 ORDER BY seq", owner.String())
+	rows, err := r.pool.Query(ctx, "SELECT "+columns+" FROM "+Schema+".tasks WHERE "+condition+" ORDER BY seq", args...)
 	if err != nil {
 		return nil, fmt.Errorf("listing tasks: %w", err)
 	}
@@ -143,6 +143,24 @@ func (r *TaskRepository) List(ctx context.Context, owner domain.OwnerID) ([]*dom
 		return nil, fmt.Errorf("listing tasks: %w", err)
 	}
 	return tasks, nil
+}
+
+// within returns the SQL condition that limits a statement to scope, and args with the
+// condition's own argument, if it has one, appended. It returns domain.ErrOwnerIDRequired if
+// scope names no owner, so that a scope left unset never widens to every task.
+func within(scope domain.Scope, args ...any) (string, []any, error) {
+	switch s := scope.(type) {
+	case domain.EveryOwner:
+		return "TRUE", args, nil
+	case domain.SingleOwner:
+		if s.Owner().IsZero() {
+			return "", nil, domain.ErrOwnerIDRequired
+		}
+		args = append(args, s.Owner().String())
+		return fmt.Sprintf("owner_id = $%d", len(args)), args, nil
+	default:
+		return "", nil, domain.ErrOwnerIDRequired
+	}
 }
 
 func requireOneRow(tag pgconn.CommandTag) error {

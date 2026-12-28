@@ -68,3 +68,53 @@ func TestNewCaller_Arguments_ReturnsCallerOrError(t *testing.T) {
 		})
 	}
 }
+
+func TestCaller_Scope_ByRole_ReturnsWhatTheCallerMayActOn(t *testing.T) {
+	t.Parallel()
+	self, other := mustOwner(t, "USER-7K2QXM9PZT"), mustOwner(t, "USER-3F8WGH5NCD")
+	tests := []struct {
+		role       string
+		wantScope  domain.Scope
+		namesOther bool
+	}{
+		{"subscriber", domain.OwnedBy(self), false},
+		{"administrator", domain.EveryOwner{}, true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.role, func(t *testing.T) {
+			t.Parallel()
+			role, err := domain.ParseRole(tt.role)
+			if err != nil {
+				t.Fatalf("ParseRole: %v", err)
+			}
+			caller, err := domain.NewCaller(self, role)
+			if err != nil {
+				t.Fatalf("NewCaller: %v", err)
+			}
+
+			scope := caller.Scope()
+			own, ownOK := caller.ScopeTo(self)
+			others, otherOK := caller.ScopeTo(other)
+
+			if scope != tt.wantScope {
+				t.Errorf("Scope() = %#v, want %#v", scope, tt.wantScope)
+			}
+			if !ownOK || own != domain.OwnedBy(self) {
+				t.Errorf("ScopeTo(self) = %#v, %t; want own scope", own, ownOK)
+			}
+			if otherOK != tt.namesOther || (otherOK && others != domain.OwnedBy(other)) {
+				t.Errorf("ScopeTo(other) = %#v, %t; want allowed %t", others, otherOK, tt.namesOther)
+			}
+		})
+	}
+}
+
+func mustOwner(t *testing.T, s string) domain.OwnerID {
+	t.Helper()
+	id, err := domain.ParseOwnerID(s)
+	if err != nil {
+		t.Fatalf("ParseOwnerID(%q): %v", s, err)
+	}
+	return id
+}

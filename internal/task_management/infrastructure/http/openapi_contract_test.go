@@ -152,7 +152,7 @@ func TestOpenAPI_Operations_DocumentExactlyTheRoutesAndStatuses(t *testing.T) {
 		"GET /openapi.yaml":         {"200"},
 		"GET /readyz":               {"200", "503"},
 		"POST /tasks":               {"201", "400", "401", "403", "408", "413", "500", "503"},
-		"GET /tasks":                {"200", "401", "403", "500", "503"},
+		"GET /tasks":                {"200", "400", "401", "403", "500", "503"},
 		"GET /tasks/{id}":           {"200", "400", "401", "403", "404", "500", "503"},
 		"DELETE /tasks/{id}":        {"204", "400", "401", "403", "404", "500", "503"},
 		"POST /tasks/{id}/complete": {"200", "400", "401", "403", "404", "500", "503"},
@@ -360,6 +360,7 @@ func TestOpenAPI_IDPatterns_AnyForm_AcceptWhatTheDomainParses(t *testing.T) {
 		parse     func(string) error
 	}{
 		{"TaskID", "TASK", func(s string) error { _, err := domain.ParseTaskID(s); return err }},
+		{"Owner", "USER", func(s string) error { _, err := domain.ParseOwnerID(s); return err }},
 	}
 	forms := []struct {
 		name  string
