@@ -11,6 +11,8 @@ import (
 // ErrInvalidUserID is returned when a string is not a well-formed user id.
 var ErrInvalidUserID = errors.New("invalid user id")
 
+// userIDPrefix is also parsed by the task management context's OwnerID, which does not import
+// this one; keep the two in step.
 var userIDPrefix = domainid.MustPrefix("USER")
 
 // UserID uniquely identifies a user, e.g. USER-7K2QXM9PZT. It always holds the canonical

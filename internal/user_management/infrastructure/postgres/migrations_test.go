@@ -2,24 +2,32 @@ package postgres_test
 
 import (
 	"context"
+	"errors"
 	"testing"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func TestMigrations_UsersTable_RejectsRowsThatBreakAConstraint(t *testing.T) {
 	t.Parallel()
 	const insert = "INSERT INTO user_management.users (id, issuer, subject, email) VALUES ($1, $2, $3, $4)"
-	const goodID = "USER-7K2QXM9PZT"
+	const (
+		goodID           = "USER-7K2QXM9PZT"
+		checkViolation   = "23514"
+		notNullViolation = "23502"
+	)
 
 	tests := []struct {
 		name                string
 		id, issuer, subject string
 		email               any
+		wantCode            string
 	}{
-		{"id with wrong prefix", "TASK-7K2QXM9PZT", issuer, "abc", ""},
-		{"lowercase id", "user-7k2qxm9pzt", issuer, "abc", ""},
-		{"empty issuer", goodID, "", "abc", ""},
-		{"empty subject", goodID, issuer, "", ""},
-		{"null email", goodID, issuer, "abc", nil},
+		{"id with wrong prefix", "TASK-7K2QXM9PZT", issuer, "abc", "", checkViolation},
+		{"lowercase id", "user-7k2qxm9pzt", issuer, "abc", "", checkViolation},
+		{"empty issuer", goodID, "", "abc", "", checkViolation},
+		{"empty subject", goodID, issuer, "", "", checkViolation},
+		{"null email", goodID, issuer, "abc", nil, notNullViolation},
 	}
 
 	for _, tc := range tests {
@@ -29,8 +37,9 @@ func TestMigrations_UsersTable_RejectsRowsThatBreakAConstraint(t *testing.T) {
 
 			_, err := pool.Exec(context.Background(), insert, tc.id, tc.issuer, tc.subject, tc.email)
 
-			if err == nil {
-				t.Fatal("insert succeeded, want a constraint violation")
+			var pgErr *pgconn.PgError
+			if !errors.As(err, &pgErr) || pgErr.Code != tc.wantCode {
+				t.Fatalf("insert error = %v, want SQLSTATE %s", err, tc.wantCode)
 			}
 		})
 	}

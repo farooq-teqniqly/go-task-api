@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 
@@ -211,7 +212,7 @@ func TestUserRepository_Record_ConcurrentFirstSightings_CreatesOneUser(t *testin
 
 func TestUserRepository_Record_Rejected_ReturnsErrorAndStoresNothing(t *testing.T) {
 	t.Parallel()
-	cancelled, cancel := context.WithCancel(context.Background())
+	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
 
 	tests := []struct {
@@ -221,7 +222,7 @@ func TestUserRepository_Record_Rejected_ReturnsErrorAndStoresNothing(t *testing.
 		want     error
 	}{
 		{name: "zero identity", ctx: context.Background(), want: domain.ErrIdentityRequired},
-		{name: "cancelled context", ctx: cancelled, identity: mustIdentity(t, issuer, "abc"), want: context.Canceled},
+		{name: "canceled context", ctx: canceled, identity: mustIdentity(t, issuer, "abc"), want: context.Canceled},
 	}
 
 	for _, tc := range tests {
@@ -236,6 +237,43 @@ func TestUserRepository_Record_Rejected_ReturnsErrorAndStoresNothing(t *testing.
 			}
 			if got := storedUsers(t, pool); len(got) != 0 {
 				t.Errorf("stored users = %v, want none", got)
+			}
+		})
+	}
+}
+
+func TestUserRepository_Record_StoreFailure_ReturnsError(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		breakStore func(*testing.T, *pgxpool.Pool)
+		want       string
+	}{
+		{name: "database unreachable", want: "recording user", breakStore: func(_ *testing.T, pool *pgxpool.Pool) {
+			pool.Close()
+		}},
+		{name: "stored id is invalid", want: "stored user nonsense is invalid", breakStore: func(t *testing.T, pool *pgxpool.Pool) {
+			_, err := pool.Exec(context.Background(),
+				"ALTER TABLE user_management.users DROP CONSTRAINT users_id_check;"+
+					"INSERT INTO user_management.users (id, issuer, subject, email) VALUES ('nonsense', '"+issuer+"', 'abc', '')")
+			if err != nil {
+				t.Fatalf("storing an invalid user: %v", err)
+			}
+		}},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			pool := openPool(t)
+			identity := mustIdentity(t, issuer, "abc")
+			tc.breakStore(t, pool)
+
+			id, err := postgres.NewUserRepository(pool).Record(context.Background(), identity, email)
+
+			if err == nil || !strings.Contains(err.Error(), tc.want) || !id.IsZero() {
+				t.Errorf("Record = (%q, %v), want a zero id and an error containing %q", id, err, tc.want)
 			}
 		})
 	}
