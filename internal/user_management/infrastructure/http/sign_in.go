@@ -20,8 +20,10 @@ var (
 
 // User is a signed-in caller who has been recorded, so has an id of the API's own.
 type User struct {
-	ID   domain.UserID
-	Role domain.Role
+	ID domain.UserID
+	// Email is the one the caller's token carries now.
+	Email domain.Email
+	Role  domain.Role
 }
 
 type userKey struct{}
@@ -77,7 +79,7 @@ func (s *SignIn) record(next nethttp.Handler) nethttp.Handler {
 		if _, created := recording.(domain.UserCreated); created {
 			s.auth.logger.InfoContext(ctx, "new user recorded")
 		}
-		next.ServeHTTP(w, r.WithContext(context.WithValue(ctx, userKey{}, User{ID: id, Role: caller.Role})))
+		next.ServeHTTP(w, r.WithContext(context.WithValue(ctx, userKey{}, User{ID: id, Email: caller.Email, Role: caller.Role})))
 	})
 }
 

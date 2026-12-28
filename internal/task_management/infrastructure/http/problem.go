@@ -73,6 +73,14 @@ func fail(w nethttp.ResponseWriter, r *nethttp.Request, err error) {
 		}
 	}
 
+	var auditErr *domain.AuditError
+	if errors.As(err, &auditErr) {
+		slog.ErrorContext(r.Context(), "writing the audit entry failed",
+			"action", auditErr.Action.String(), "task_id", auditErr.TaskID.String(), "error", auditErr.Err)
+		problem.Write(w, r, nethttp.StatusInternalServerError, problem.InternalDetail)
+		return
+	}
+
 	slog.ErrorContext(r.Context(), "request failed", "method", r.Method, "path", r.URL.Path, "error", err)
 	problem.Write(w, r, nethttp.StatusInternalServerError, problem.InternalDetail)
 }

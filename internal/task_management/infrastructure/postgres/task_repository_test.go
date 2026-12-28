@@ -42,6 +42,21 @@ var (
 	laterAt     = completedAt.Add(time.Hour)
 )
 
+// anAttempt is what the tests that do not look at the audit write with.
+var anAttempt = newAttempt()
+
+func newAttempt() domain.Attempt {
+	id, idErr := domain.ParseOwnerID(ownerA)
+	email, emailErr := domain.NewEmail("ada@example.com")
+	role, roleErr := domain.ParseRole("subscriber")
+	caller, callerErr := domain.NewCaller(id, email, role)
+	attempt, err := domain.NewAttempt(caller, domain.CompleteAction, createdAt)
+	if err := errors.Join(idErr, emailErr, roleErr, callerErr, err); err != nil {
+		panic(err) // the arguments are constants, so a failure is a broken test
+	}
+	return attempt
+}
+
 const (
 	ownerA = "USER-7K2QXM9PZT"
 	ownerB = "USER-8M3RYN0QAV"
@@ -92,7 +107,7 @@ func newTask(t *testing.T, owner, title string) *domain.Task {
 func mustAdd(t *testing.T, repo *postgres.TaskRepository, owner, title string) *domain.Task {
 	t.Helper()
 	task := newTask(t, owner, title)
-	if err := repo.Add(context.Background(), task); err != nil {
+	if err := repo.Add(context.Background(), task, anAttempt); err != nil {
 		t.Fatalf("Add(%q) returned error %v", title, err)
 	}
 	return task
@@ -100,7 +115,7 @@ func mustAdd(t *testing.T, repo *postgres.TaskRepository, owner, title string) *
 
 func mustSave(t *testing.T, repo *postgres.TaskRepository, task *domain.Task) {
 	t.Helper()
-	if err := repo.Save(context.Background(), task); err != nil {
+	if err := repo.Save(context.Background(), task, anAttempt); err != nil {
 		t.Fatalf("Save(%v) returned error %v", task.ID(), err)
 	}
 }
@@ -116,7 +131,7 @@ func mustGet(t *testing.T, repo *postgres.TaskRepository, owner domain.OwnerID, 
 
 func mustDelete(t *testing.T, repo *postgres.TaskRepository, owner domain.OwnerID, id domain.TaskID) {
 	t.Helper()
-	if err := repo.Delete(context.Background(), domain.OwnedBy(owner), id); err != nil {
+	if err := repo.Delete(context.Background(), domain.OwnedBy(owner), id, anAttempt); err != nil {
 		t.Fatalf("Delete(%v) returned error %v", id, err)
 	}
 }
@@ -150,7 +165,7 @@ func TestTaskRepository_Add_ValidTask_StoresIt(t *testing.T) {
 	task := newTask(t, ownerA, "Buy milk")
 	owner := mustOwnerID(t, ownerA)
 
-	err := repo.Add(context.Background(), task)
+	err := repo.Add(context.Background(), task, anAttempt)
 
 	if err != nil {
 		t.Fatalf("Add returned error %v", err)
@@ -172,7 +187,7 @@ func TestTaskRepository_Add_DuplicateID_ReturnsErrDuplicateTaskAndKeepsStoredTas
 	changed := *task
 	changed.Complete(completedAt)
 
-	err := repo.Add(context.Background(), &changed)
+	err := repo.Add(context.Background(), &changed, anAttempt)
 
 	if !errors.Is(err, domain.ErrDuplicateTask) {
 		t.Fatalf("Add error = %v, want %v", err, domain.ErrDuplicateTask)
@@ -196,7 +211,7 @@ func TestTaskRepository_Add_DuplicateIDOfAnotherOwner_ReturnsErrDuplicateTask(t 
 		t.Fatalf("RestoreTask returned error %v", err)
 	}
 
-	err = repo.Add(context.Background(), stolen)
+	err = repo.Add(context.Background(), stolen, anAttempt)
 
 	if !errors.Is(err, domain.ErrDuplicateTask) {
 		t.Fatalf("Add error = %v, want %v", err, domain.ErrDuplicateTask)
@@ -219,10 +234,13 @@ func TestTaskRepository_AddAndSave_MissingTask_ReturnsErrTaskRequiredAndStoresNo
 		call func(*postgres.TaskRepository, *domain.Task) error
 	}{
 		{name: "Add", call: func(repo *postgres.TaskRepository, task *domain.Task) error {
-			return repo.Add(context.Background(), task)
+			return repo.Add(context.Background(), task, anAttempt)
 		}},
 		{name: "Save", call: func(repo *postgres.TaskRepository, task *domain.Task) error {
-			return repo.Save(context.Background(), task)
+			return repo.Save(context.Background(), task, anAttempt)
+		}},
+		{name: "RecordAttempt", call: func(repo *postgres.TaskRepository, task *domain.Task) error {
+			return repo.RecordAttempt(context.Background(), task, anAttempt)
 		}},
 	}
 
@@ -270,15 +288,18 @@ func TestTaskRepository_DoneContext_ReturnsContextErrorWithoutTouchingStorage(t 
 		call func(context.Context, *postgres.TaskRepository, *domain.Task) error
 	}{
 		{name: "Add", call: func(ctx context.Context, repo *postgres.TaskRepository, _ *domain.Task) error {
-			return repo.Add(ctx, newTask(t, ownerA, "Other"))
+			return repo.Add(ctx, newTask(t, ownerA, "Other"), anAttempt)
 		}},
 		{name: "Save", call: func(ctx context.Context, repo *postgres.TaskRepository, existing *domain.Task) error {
 			changed := *existing
 			changed.Complete(completedAt)
-			return repo.Save(ctx, &changed)
+			return repo.Save(ctx, &changed, anAttempt)
 		}},
 		{name: "Delete", call: func(ctx context.Context, repo *postgres.TaskRepository, existing *domain.Task) error {
-			return repo.Delete(ctx, domain.OwnedBy(owner), existing.ID())
+			return repo.Delete(ctx, domain.OwnedBy(owner), existing.ID(), anAttempt)
+		}},
+		{name: "RecordAttempt", call: func(ctx context.Context, repo *postgres.TaskRepository, existing *domain.Task) error {
+			return repo.RecordAttempt(ctx, existing, anAttempt)
 		}},
 		{name: "GetByID", call: func(ctx context.Context, repo *postgres.TaskRepository, existing *domain.Task) error {
 			_, err := repo.GetByID(ctx, domain.OwnedBy(owner), existing.ID())
@@ -331,14 +352,14 @@ func TestTaskRepository_UnknownID_ReturnsErrTaskNotFound(t *testing.T) {
 		call func(*testing.T, *postgres.TaskRepository) error
 	}{
 		{name: "Delete", call: func(_ *testing.T, repo *postgres.TaskRepository) error {
-			return repo.Delete(context.Background(), domain.OwnedBy(owner), domain.NewTaskID())
+			return repo.Delete(context.Background(), domain.OwnedBy(owner), domain.NewTaskID(), anAttempt)
 		}},
 		{name: "GetByID", call: func(_ *testing.T, repo *postgres.TaskRepository) error {
 			_, err := repo.GetByID(context.Background(), domain.OwnedBy(owner), domain.NewTaskID())
 			return err
 		}},
 		{name: "Save", call: func(t *testing.T, repo *postgres.TaskRepository) error {
-			return repo.Save(context.Background(), newTask(t, ownerA, "Never added"))
+			return repo.Save(context.Background(), newTask(t, ownerA, "Never added"), anAttempt)
 		}},
 	}
 
@@ -369,7 +390,7 @@ func TestTaskRepository_OtherOwnersTask_ReturnsErrTaskNotFoundAndKeepsTask(t *te
 		call func(*postgres.TaskRepository, *domain.Task) error
 	}{
 		{name: "Delete", call: func(repo *postgres.TaskRepository, task *domain.Task) error {
-			return repo.Delete(context.Background(), domain.OwnedBy(other), task.ID())
+			return repo.Delete(context.Background(), domain.OwnedBy(other), task.ID(), anAttempt)
 		}},
 		{name: "GetByID", call: func(repo *postgres.TaskRepository, task *domain.Task) error {
 			_, err := repo.GetByID(context.Background(), domain.OwnedBy(other), task.ID())
@@ -383,7 +404,7 @@ func TestTaskRepository_OtherOwnersTask_ReturnsErrTaskNotFoundAndKeepsTask(t *te
 			if err != nil {
 				return err
 			}
-			return repo.Save(context.Background(), hijacked)
+			return repo.Save(context.Background(), hijacked, anAttempt)
 		}},
 	}
 
@@ -418,7 +439,7 @@ func TestTaskRepository_ZeroOwner_ReturnsErrOwnerIDRequired(t *testing.T) {
 		call func(*postgres.TaskRepository, domain.TaskID) error
 	}{
 		{name: "Delete", call: func(repo *postgres.TaskRepository, id domain.TaskID) error {
-			return repo.Delete(context.Background(), domain.OwnedBy(zero), id)
+			return repo.Delete(context.Background(), domain.OwnedBy(zero), id, anAttempt)
 		}},
 		{name: "GetByID", call: func(repo *postgres.TaskRepository, id domain.TaskID) error {
 			_, err := repo.GetByID(context.Background(), domain.OwnedBy(zero), id)
@@ -496,7 +517,7 @@ func TestTaskRepository_Delete_ExistingTask_RemovesOnlyThatTask(t *testing.T) {
 	second := mustAdd(t, repo, ownerA, "Second")
 	third := mustAdd(t, repo, ownerA, "Third")
 
-	err := repo.Delete(context.Background(), domain.OwnedBy(owner), second.ID())
+	err := repo.Delete(context.Background(), domain.OwnedBy(owner), second.ID(), anAttempt)
 
 	if err != nil {
 		t.Fatalf("Delete returned error %v", err)
@@ -577,7 +598,7 @@ func TestTaskRepository_Save_ChangedStatus_StoresIt(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.change(task)
 
-			err := repo.Save(context.Background(), task)
+			err := repo.Save(context.Background(), task, anAttempt)
 
 			if err != nil {
 				t.Fatalf("Save returned error %v", err)
@@ -599,7 +620,7 @@ func TestTaskRepository_Save_StaleCopy_LastWriteWins(t *testing.T) {
 	first.Complete(completedAt)
 	mustSave(t, repo, first)
 
-	err := repo.Save(context.Background(), second)
+	err := repo.Save(context.Background(), second, anAttempt)
 
 	if err != nil {
 		t.Fatalf("Save returned error %v", err)
@@ -629,7 +650,7 @@ func TestTaskRepository_Save_DeletedTask_ReturnsErrTaskNotFoundAndDoesNotResurre
 	mustDelete(t, repo, owner, task.ID())
 	task.Complete(completedAt)
 
-	err := repo.Save(context.Background(), task)
+	err := repo.Save(context.Background(), task, anAttempt)
 
 	if !errors.Is(err, domain.ErrTaskNotFound) {
 		t.Fatalf("Save error = %v, want %v", err, domain.ErrTaskNotFound)
@@ -665,22 +686,22 @@ func TestTaskRepository_ConcurrentUse_KeepsEveryTask(t *testing.T) {
 			} else {
 				contended.Reopen(completedAt)
 			}
-			if err := repo.Save(ctx, contended); err != nil {
+			if err := repo.Save(ctx, contended, anAttempt); err != nil {
 				errs <- err
 				return
 			}
 			for _, task := range []*domain.Task{created, discarded} {
-				if err := repo.Add(ctx, task); err != nil {
+				if err := repo.Add(ctx, task, anAttempt); err != nil {
 					errs <- err
 					return
 				}
 			}
-			if err := repo.Delete(ctx, domain.OwnedBy(owner), discarded.ID()); err != nil {
+			if err := repo.Delete(ctx, domain.OwnedBy(owner), discarded.ID(), anAttempt); err != nil {
 				errs <- err
 				return
 			}
 			created.Complete(completedAt)
-			if err := repo.Save(ctx, created); err != nil {
+			if err := repo.Save(ctx, created, anAttempt); err != nil {
 				errs <- err
 				return
 			}
@@ -715,7 +736,7 @@ func TestTaskRepository_Add_TimeWithNanoseconds_ReadsBackEqual(t *testing.T) {
 		t.Fatalf("NewTask returned error %v", err)
 	}
 	task.Complete(completedAt.Add(987654321 * time.Nanosecond))
-	if err := repo.Add(context.Background(), task); err != nil {
+	if err := repo.Add(context.Background(), task, anAttempt); err != nil {
 		t.Fatalf("Add returned error %v", err)
 	}
 
@@ -735,7 +756,7 @@ func TestTaskRepository_EveryOwner_ReachesEveryTask(t *testing.T) {
 
 	all, listErr := repo.List(ctx, every)
 	got, getErr := repo.GetByID(ctx, every, second.ID())
-	deleteErr := repo.Delete(ctx, every, first.ID())
+	deleteErr := repo.Delete(ctx, every, first.ID(), anAttempt)
 
 	if err := errors.Join(listErr, getErr, deleteErr); err != nil {
 		t.Fatalf("error = %v", err)
@@ -755,5 +776,95 @@ func TestTaskRepository_NilScope_ReturnsErrOwnerIDRequired(t *testing.T) {
 
 	if !errors.Is(err, domain.ErrOwnerIDRequired) {
 		t.Errorf("List(nil) error = %v, want %v", err, domain.ErrOwnerIDRequired)
+	}
+}
+
+func TestTaskRepository_ZeroAttempt_ReturnsErrAttemptRequiredAndChangesNothing(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	owner := mustOwnerID(t, ownerA)
+
+	calls := []struct {
+		name string
+		call func(*testing.T, *postgres.TaskRepository, *domain.Task) error
+	}{
+		{name: "Add", call: func(t *testing.T, repo *postgres.TaskRepository, _ *domain.Task) error {
+			return repo.Add(ctx, newTask(t, ownerA, "Other"), domain.Attempt{})
+		}},
+		{name: "Save", call: func(_ *testing.T, repo *postgres.TaskRepository, existing *domain.Task) error {
+			changed := *existing
+			changed.Complete(completedAt)
+			return repo.Save(ctx, &changed, domain.Attempt{})
+		}},
+		{name: "RecordAttempt", call: func(_ *testing.T, repo *postgres.TaskRepository, existing *domain.Task) error {
+			return repo.RecordAttempt(ctx, existing, domain.Attempt{})
+		}},
+		{name: "Delete", call: func(_ *testing.T, repo *postgres.TaskRepository, existing *domain.Task) error {
+			return repo.Delete(ctx, domain.OwnedBy(owner), existing.ID(), domain.Attempt{})
+		}},
+	}
+
+	for _, tc := range calls {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			repo := newRepo(t)
+			existing := mustAdd(t, repo, ownerA, "Buy milk")
+
+			err := tc.call(t, repo, existing)
+
+			if !errors.Is(err, domain.ErrAttemptRequired) {
+				t.Fatalf("error = %v, want %v", err, domain.ErrAttemptRequired)
+			}
+			assertIDs(t, mustList(t, repo, owner), existing)
+			if got := mustGet(t, repo, owner, existing.ID()); got.Status() != domain.Open {
+				t.Errorf("stored Status() = %v, want Open", got.Status())
+			}
+		})
+	}
+}
+
+func TestTaskRepository_FailedChange_WritesNoAuditEntry(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	calls := []struct {
+		name string
+		call func(*testing.T, *postgres.TaskRepository, *domain.Task) error
+		want error
+	}{
+		{name: "duplicate Add", want: domain.ErrDuplicateTask,
+			call: func(_ *testing.T, repo *postgres.TaskRepository, existing *domain.Task) error {
+				return repo.Add(ctx, existing, anAttempt)
+			}},
+		{name: "Save of a missing task", want: domain.ErrTaskNotFound,
+			call: func(t *testing.T, repo *postgres.TaskRepository, _ *domain.Task) error {
+				return repo.Save(ctx, newTask(t, ownerA, "Never added"), anAttempt)
+			}},
+		{name: "Delete of a missing task", want: domain.ErrTaskNotFound,
+			call: func(_ *testing.T, repo *postgres.TaskRepository, _ *domain.Task) error {
+				return repo.Delete(ctx, domain.EveryOwner{}, domain.NewTaskID(), anAttempt)
+			}},
+	}
+
+	for _, tc := range calls {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			pool := openPool(t)
+			repo := postgres.NewTaskRepository(pool)
+			existing := mustAdd(t, repo, ownerA, "Buy milk")
+
+			err := tc.call(t, repo, existing)
+
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("error = %v, want %v", err, tc.want)
+			}
+			var entries int
+			if err := pool.QueryRow(ctx, "SELECT count(*) FROM "+postgres.Schema+".audit_entries").Scan(&entries); err != nil {
+				t.Fatalf("counting audit entries: %v", err)
+			}
+			if entries != 1 {
+				t.Errorf("audit entries = %d, want only the one for the first Add", entries)
+			}
+		})
 	}
 }

@@ -58,8 +58,8 @@ func (h *TaskHandler) Routes() nethttp.Handler {
 	mux.HandleFunc("GET /tasks", h.list)
 	mux.HandleFunc("GET /tasks/{id}", h.get)
 	mux.HandleFunc("DELETE /tasks/{id}", h.delete)
-	mux.HandleFunc("POST /tasks/{id}/complete", h.transition((*domain.Task).Complete))
-	mux.HandleFunc("POST /tasks/{id}/reopen", h.transition((*domain.Task).Reopen))
+	mux.HandleFunc("POST /tasks/{id}/complete", h.transition(domain.CompleteAction, (*domain.Task).Complete))
+	mux.HandleFunc("POST /tasks/{id}/reopen", h.transition(domain.ReopenAction, (*domain.Task).Reopen))
 
 	return mux
 }
@@ -67,8 +67,8 @@ func (h *TaskHandler) Routes() nethttp.Handler {
 // create serves POST /tasks. It returns 201 with the new task and a Location header, 400 if
 // the body, title or owner_id is invalid, 401 or 403 if sign-in refuses the caller, 403 if a
 // subscriber names another owner, 408 if the body is not sent in time, 413 if it is too
-// large, 422 if the named owner is not a known user, 500 on an unexpected failure, and 503 if
-// the token cannot be checked.
+// large, 422 if the named owner is not a known user, 500 on an unexpected failure, including an
+// audit entry that cannot be written, and 503 if the token cannot be checked.
 func (h *TaskHandler) create(w nethttp.ResponseWriter, r *nethttp.Request) {
 	caller, err := callerFrom(r.Context())
 	if err != nil {
@@ -94,13 +94,19 @@ func (h *TaskHandler) create(w nethttp.ResponseWriter, r *nethttp.Request) {
 		return
 	}
 
-	task, err := domain.NewTask(title, owner, h.now())
+	now := h.now()
+	task, err := domain.NewTask(title, owner, now)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	attempt, err := domain.NewAttempt(caller, domain.CreateAction, now)
 	if err != nil {
 		fail(w, r, err)
 		return
 	}
 
-	if err := h.repo.Add(r.Context(), task); err != nil {
+	if err := h.repo.Add(r.Context(), task, attempt); err != nil {
 		fail(w, r, err)
 		return
 	}
@@ -113,13 +119,13 @@ func (h *TaskHandler) create(w nethttp.ResponseWriter, r *nethttp.Request) {
 // 403 if sign-in refuses the caller, 404 if there is no such task or a subscriber does not own
 // it, 500 on an unexpected failure, and 503 if the token cannot be checked.
 func (h *TaskHandler) get(w nethttp.ResponseWriter, r *nethttp.Request) {
-	scope, id, err := scopeAndTaskID(r)
+	caller, id, err := callerAndTaskID(r)
 	if err != nil {
 		fail(w, r, err)
 		return
 	}
 
-	task, err := h.repo.GetByID(r.Context(), scope, id)
+	task, err := h.repo.GetByID(r.Context(), caller.Scope(), id)
 	if err != nil {
 		fail(w, r, err)
 		return
@@ -217,49 +223,59 @@ func (h *TaskHandler) ownerFor(ctx context.Context, caller domain.Caller, named 
 	return owner, nil
 }
 
-func scopeAndTaskID(r *nethttp.Request) (domain.Scope, domain.TaskID, error) {
+func callerAndTaskID(r *nethttp.Request) (domain.Caller, domain.TaskID, error) {
 	caller, err := callerFrom(r.Context())
 	if err != nil {
-		return nil, domain.TaskID{}, err
+		return domain.Caller{}, domain.TaskID{}, err
 	}
 
 	id, err := domain.ParseTaskID(r.PathValue("id"))
 	if err != nil {
-		return nil, domain.TaskID{}, err
+		return domain.Caller{}, domain.TaskID{}, err
 	}
 
-	return caller.Scope(), id, nil
+	return caller, id, nil
 }
 
 // transition returns the handler for POST /tasks/{id}/complete or /reopen, depending on
-// act. It loads the task, applies act at the current time and saves it if that
+// action and act. It loads the task, applies act at the current time and saves it if that
 // changed anything: saving an unchanged copy could overwrite a change made since the load.
+// An unchanged task's attempt is only audited.
 // Both transitions are idempotent, so it returns 200 with the task even when nothing changed,
 // 400 if the id is malformed, 401 or 403 if sign-in refuses the caller, 404 if there is no such
-// task or a subscriber does not own it, 500 on an unexpected failure, and 503 if the token
-// cannot be checked.
-func (h *TaskHandler) transition(act func(*domain.Task, time.Time)) nethttp.HandlerFunc {
+// task or a subscriber does not own it, 500 on an unexpected failure, including an audit entry
+// that cannot be written, and 503 if the token cannot be checked.
+func (h *TaskHandler) transition(action domain.Action, act func(*domain.Task, time.Time)) nethttp.HandlerFunc {
 	return func(w nethttp.ResponseWriter, r *nethttp.Request) {
-		scope, id, err := scopeAndTaskID(r)
+		caller, id, err := callerAndTaskID(r)
 		if err != nil {
 			fail(w, r, err)
 			return
 		}
 
-		task, err := h.repo.GetByID(r.Context(), scope, id)
+		task, err := h.repo.GetByID(r.Context(), caller.Scope(), id)
+		if err != nil {
+			fail(w, r, err)
+			return
+		}
+
+		now := h.now()
+		attempt, err := domain.NewAttempt(caller, action, now)
 		if err != nil {
 			fail(w, r, err)
 			return
 		}
 
 		before := *task
-		act(task, h.now())
+		act(task, now)
 
+		write := h.repo.RecordAttempt
 		if *task != before {
-			if err := h.repo.Save(r.Context(), task); err != nil {
-				fail(w, r, err)
-				return
-			}
+			write = h.repo.Save
+		}
+		if err := write(r.Context(), task, attempt); err != nil {
+			fail(w, r, err)
+			return
 		}
 
 		writeJSON(w, r, nethttp.StatusOK, toTaskResponse(task))
@@ -268,15 +284,21 @@ func (h *TaskHandler) transition(act func(*domain.Task, time.Time)) nethttp.Hand
 
 // delete serves DELETE /tasks/{id}. It returns 204 with no body, 400 if the id is malformed,
 // 401 or 403 if sign-in refuses the caller, 404 if there is no such task or a subscriber does
-// not own it, 500 on an unexpected failure, and 503 if the token cannot be checked.
+// not own it, 500 on an unexpected failure, including an audit entry that cannot be written,
+// and 503 if the token cannot be checked.
 func (h *TaskHandler) delete(w nethttp.ResponseWriter, r *nethttp.Request) {
-	scope, id, err := scopeAndTaskID(r)
+	caller, id, err := callerAndTaskID(r)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	attempt, err := domain.NewAttempt(caller, domain.DeleteAction, h.now())
 	if err != nil {
 		fail(w, r, err)
 		return
 	}
 
-	if err := h.repo.Delete(r.Context(), scope, id); err != nil {
+	if err := h.repo.Delete(r.Context(), caller.Scope(), id, attempt); err != nil {
 		fail(w, r, err)
 		return
 	}

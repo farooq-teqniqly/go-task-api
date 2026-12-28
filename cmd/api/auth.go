@@ -72,10 +72,14 @@ func toCaller(r *http.Request) (domain.Caller, error) {
 	if err != nil {
 		return domain.Caller{}, err
 	}
+	email, err := domain.NewEmail(user.Email.String())
+	if err != nil {
+		return domain.Caller{}, err
+	}
 	role, err := domain.ParseRole(user.Role.String())
 	if err != nil {
 		return domain.Caller{}, err
 	}
 
-	return domain.NewCaller(id, role)
+	return domain.NewCaller(id, email, role)
 }

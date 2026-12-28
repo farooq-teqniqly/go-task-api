@@ -102,7 +102,11 @@ func asRole(t *testing.T, req *http.Request, owner, roleName string) *http.Reque
 	if err != nil {
 		t.Fatalf("ParseRole: %v", err)
 	}
-	caller, err := domain.NewCaller(id, role)
+	email, err := domain.NewEmail("ada@example.com")
+	if err != nil {
+		t.Fatalf("NewEmail: %v", err)
+	}
+	caller, err := domain.NewCaller(id, email, role)
 	if err != nil {
 		t.Fatalf("NewCaller: %v", err)
 	}
@@ -621,14 +625,14 @@ func TestTaskHandler_Transition_NoOpOverlappingChange_KeepsTheChange(t *testing.
 // the repository it wraps.
 type failingRepository struct {
 	domain.TaskRepository
-	addErr, getErr, listErr, saveErr, deleteErr error
+	addErr, getErr, listErr, saveErr, deleteErr, recordErr error
 }
 
-func (r *failingRepository) Add(ctx context.Context, task *domain.Task) error {
+func (r *failingRepository) Add(ctx context.Context, task *domain.Task, attempt domain.Attempt) error {
 	if r.addErr != nil {
 		return r.addErr
 	}
-	return r.TaskRepository.Add(ctx, task)
+	return r.TaskRepository.Add(ctx, task, attempt)
 }
 
 func (r *failingRepository) GetByID(ctx context.Context, scope domain.Scope, id domain.TaskID) (*domain.Task, error) {
@@ -638,11 +642,11 @@ func (r *failingRepository) GetByID(ctx context.Context, scope domain.Scope, id 
 	return r.TaskRepository.GetByID(ctx, scope, id)
 }
 
-func (r *failingRepository) Delete(ctx context.Context, scope domain.Scope, id domain.TaskID) error {
+func (r *failingRepository) Delete(ctx context.Context, scope domain.Scope, id domain.TaskID, attempt domain.Attempt) error {
 	if r.deleteErr != nil {
 		return r.deleteErr
 	}
-	return r.TaskRepository.Delete(ctx, scope, id)
+	return r.TaskRepository.Delete(ctx, scope, id, attempt)
 }
 
 func (r *failingRepository) List(ctx context.Context, scope domain.Scope) ([]*domain.Task, error) {
@@ -652,11 +656,18 @@ func (r *failingRepository) List(ctx context.Context, scope domain.Scope) ([]*do
 	return r.TaskRepository.List(ctx, scope)
 }
 
-func (r *failingRepository) Save(ctx context.Context, task *domain.Task) error {
+func (r *failingRepository) Save(ctx context.Context, task *domain.Task, attempt domain.Attempt) error {
 	if r.saveErr != nil {
 		return r.saveErr
 	}
-	return r.TaskRepository.Save(ctx, task)
+	return r.TaskRepository.Save(ctx, task, attempt)
+}
+
+func (r *failingRepository) RecordAttempt(ctx context.Context, task *domain.Task, attempt domain.Attempt) error {
+	if r.recordErr != nil {
+		return r.recordErr
+	}
+	return r.TaskRepository.RecordAttempt(ctx, task, attempt)
 }
 
 func TestTaskHandler_UnexpectedFailure_ReturnsGeneric500WithoutLeaking(t *testing.T) {
@@ -690,6 +701,8 @@ func TestTaskHandler_UnexpectedFailure_ReturnsGeneric500WithoutLeaking(t *testin
 			method: http.MethodDelete, suffix: "/{id}", leaked: secret},
 		{name: "save fails on complete", repo: failingRepository{saveErr: failure},
 			method: http.MethodPost, suffix: "/{id}/complete", leaked: secret},
+		{name: "record fails on an unchanged task", repo: failingRepository{recordErr: failure},
+			method: http.MethodPost, suffix: "/{id}/reopen", leaked: secret},
 		{name: "save fails on reopen", repo: failingRepository{saveErr: failure},
 			method: http.MethodPost, suffix: "/{id}/reopen", completeFirst: true, leaked: secret},
 	}
