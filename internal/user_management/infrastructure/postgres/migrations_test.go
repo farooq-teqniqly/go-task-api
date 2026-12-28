@@ -23,11 +23,12 @@ func TestMigrations_UsersTable_RejectsRowsThatBreakAConstraint(t *testing.T) {
 		email               any
 		wantCode            string
 	}{
-		{"id with wrong prefix", "TASK-7K2QXM9PZT", issuer, "abc", "", checkViolation},
-		{"lowercase id", "user-7k2qxm9pzt", issuer, "abc", "", checkViolation},
-		{"empty issuer", goodID, "", "abc", "", checkViolation},
-		{"empty subject", goodID, issuer, "", "", checkViolation},
+		{"id with wrong prefix", "TASK-7K2QXM9PZT", issuer, "abc", address, checkViolation},
+		{"lowercase id", "user-7k2qxm9pzt", issuer, "abc", address, checkViolation},
+		{"empty issuer", goodID, "", "abc", address, checkViolation},
+		{"empty subject", goodID, issuer, "", address, checkViolation},
 		{"null email", goodID, issuer, "abc", nil, notNullViolation},
+		{"empty email", goodID, issuer, "abc", "", checkViolation},
 	}
 
 	for _, tc := range tests {

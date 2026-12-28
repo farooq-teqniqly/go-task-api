@@ -69,6 +69,9 @@ Only users you create can sign in. In the admin console, select the `go-task-api
    <http://localhost:8081/realms/go-task-api/account>. The first login links their Google
    account to the user.
 
+A service account needs an email too, because the API allows no user without one: set it on
+the user named `service-account-<client>`.
+
 ## Deactivate a user
 
 Turn off **Enabled** on the user, or on the client for a service account. Never delete the

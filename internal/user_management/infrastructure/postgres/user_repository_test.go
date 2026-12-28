@@ -32,9 +32,18 @@ func TestMain(m *testing.M) {
 }
 
 const (
-	issuer = "https://id.example/realms/go-task-api"
-	email  = domain.Email("ada@example.com")
+	issuer  = "https://id.example/realms/go-task-api"
+	address = "ada@example.com"
 )
+
+func mustEmail(t *testing.T, s string) domain.Email {
+	t.Helper()
+	email, err := domain.NewEmail(s)
+	if err != nil {
+		t.Fatalf("NewEmail(%q) returned error %v", s, err)
+	}
+	return email
+}
 
 func openPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
@@ -65,8 +74,7 @@ func mustRecord(t *testing.T, repo *postgres.UserRepository, identity domain.Ide
 }
 
 type storedUser struct {
-	id, issuer, subject string
-	email               domain.Email
+	id, issuer, subject, email string
 }
 
 func storedUsers(t *testing.T, pool *pgxpool.Pool) []storedUser {
@@ -93,28 +101,14 @@ func storedUsers(t *testing.T, pool *pgxpool.Pool) []storedUser {
 
 func TestUserRepository_Record_FirstSighting_CreatesUser(t *testing.T) {
 	t.Parallel()
+	pool := openPool(t)
+	repo := postgres.NewUserRepository(pool)
 
-	tests := []struct {
-		name  string
-		email domain.Email
-	}{
-		{name: "person", email: email},
-		{name: "service account without email", email: ""},
-	}
+	id := mustRecord(t, repo, mustIdentity(t, issuer, "abc"), mustEmail(t, address))
 
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			pool := openPool(t)
-			repo := postgres.NewUserRepository(pool)
-
-			id := mustRecord(t, repo, mustIdentity(t, issuer, "abc"), tc.email)
-
-			want := storedUser{id: id.String(), issuer: issuer, subject: "abc", email: tc.email}
-			if got := storedUsers(t, pool); id.IsZero() || len(got) != 1 || got[0] != want {
-				t.Errorf("stored users = %v, want [%v] with a non-zero id", got, want)
-			}
-		})
+	want := storedUser{id: id.String(), issuer: issuer, subject: "abc", email: address}
+	if got := storedUsers(t, pool); id.IsZero() || len(got) != 1 || got[0] != want {
+		t.Errorf("stored users = %v, want [%v] with a non-zero id", got, want)
 	}
 }
 
@@ -123,11 +117,10 @@ func TestUserRepository_Record_LaterSighting_ReturnsSameIDAndKeepsLatestEmail(t 
 
 	tests := []struct {
 		name  string
-		later domain.Email
+		later string
 	}{
-		{name: "same email", later: email},
+		{name: "same email", later: address},
 		{name: "changed email", later: "ada@new.example.com"},
-		{name: "email removed", later: ""},
 	}
 
 	for _, tc := range tests {
@@ -136,9 +129,9 @@ func TestUserRepository_Record_LaterSighting_ReturnsSameIDAndKeepsLatestEmail(t 
 			pool := openPool(t)
 			repo := postgres.NewUserRepository(pool)
 			identity := mustIdentity(t, issuer, "abc")
-			first := mustRecord(t, repo, identity, email)
+			first := mustRecord(t, repo, identity, mustEmail(t, address))
 
-			again := mustRecord(t, repo, identity, tc.later)
+			again := mustRecord(t, repo, identity, mustEmail(t, tc.later))
 
 			if again != first {
 				t.Errorf("second id = %q, want %q", again, first)
@@ -165,9 +158,9 @@ func TestUserRepository_Record_DifferentIdentity_CreatesAnotherUser(t *testing.T
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			repo := postgres.NewUserRepository(openPool(t))
-			first := mustRecord(t, repo, mustIdentity(t, issuer, "abc"), email)
+			first := mustRecord(t, repo, mustIdentity(t, issuer, "abc"), mustEmail(t, address))
 
-			other := mustRecord(t, repo, mustIdentity(t, tc.issuer, tc.subject), email)
+			other := mustRecord(t, repo, mustIdentity(t, tc.issuer, tc.subject), mustEmail(t, address))
 
 			if other == first {
 				t.Errorf("both identities got id %q", first)
@@ -184,6 +177,7 @@ func TestUserRepository_Record_ConcurrentFirstSightings_CreatesOneUser(t *testin
 	identity := mustIdentity(t, issuer, "abc")
 	ids := make([]domain.UserID, workers)
 	errs := make([]error, workers)
+	email := mustEmail(t, address)
 	start := make(chan struct{})
 	var wg sync.WaitGroup
 	for i := range workers {
@@ -219,10 +213,12 @@ func TestUserRepository_Record_Rejected_ReturnsErrorAndStoresNothing(t *testing.
 		name     string
 		ctx      context.Context
 		identity domain.Identity
+		email    domain.Email
 		want     error
 	}{
-		{name: "zero identity", ctx: context.Background(), want: domain.ErrIdentityRequired},
-		{name: "canceled context", ctx: canceled, identity: mustIdentity(t, issuer, "abc"), want: context.Canceled},
+		{name: "zero identity", ctx: context.Background(), email: mustEmail(t, address), want: domain.ErrIdentityRequired},
+		{name: "zero email", ctx: context.Background(), identity: mustIdentity(t, issuer, "abc"), want: domain.ErrEmailRequired},
+		{name: "canceled context", ctx: canceled, identity: mustIdentity(t, issuer, "abc"), email: mustEmail(t, address), want: context.Canceled},
 	}
 
 	for _, tc := range tests {
@@ -230,7 +226,7 @@ func TestUserRepository_Record_Rejected_ReturnsErrorAndStoresNothing(t *testing.
 			t.Parallel()
 			pool := openPool(t)
 
-			id, err := postgres.NewUserRepository(pool).Record(tc.ctx, tc.identity, email)
+			id, err := postgres.NewUserRepository(pool).Record(tc.ctx, tc.identity, tc.email)
 
 			if !errors.Is(err, tc.want) || !id.IsZero() {
 				t.Errorf("Record = (%q, %v), want a zero id and %v", id, err, tc.want)
@@ -256,7 +252,7 @@ func TestUserRepository_Record_StoreFailure_ReturnsError(t *testing.T) {
 		{name: "stored id is invalid", want: "stored user nonsense is invalid", breakStore: func(t *testing.T, pool *pgxpool.Pool) {
 			_, err := pool.Exec(context.Background(),
 				"ALTER TABLE user_management.users DROP CONSTRAINT users_id_check;"+
-					"INSERT INTO user_management.users (id, issuer, subject, email) VALUES ('nonsense', '"+issuer+"', 'abc', '')")
+					"INSERT INTO user_management.users (id, issuer, subject, email) VALUES ('nonsense', '"+issuer+"', 'abc', '"+address+"')")
 			if err != nil {
 				t.Fatalf("storing an invalid user: %v", err)
 			}
@@ -270,7 +266,7 @@ func TestUserRepository_Record_StoreFailure_ReturnsError(t *testing.T) {
 			identity := mustIdentity(t, issuer, "abc")
 			tc.breakStore(t, pool)
 
-			id, err := postgres.NewUserRepository(pool).Record(context.Background(), identity, email)
+			id, err := postgres.NewUserRepository(pool).Record(context.Background(), identity, mustEmail(t, address))
 
 			if err == nil || !strings.Contains(err.Error(), tc.want) || !id.IsZero() {
 				t.Errorf("Record = (%q, %v), want a zero id and an error containing %q", id, err, tc.want)

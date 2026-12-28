@@ -85,6 +85,7 @@
   "users": [
     {
       "username": "service-account-test-admin",
+      "email": "test-admin@example.com",
       "enabled": true,
       "serviceAccountClientId": "test-admin",
       "realmRoles": [
@@ -93,6 +94,7 @@
     },
     {
       "username": "service-account-test-subscriber-a",
+      "email": "test-subscriber-a@example.com",
       "enabled": true,
       "serviceAccountClientId": "test-subscriber-a",
       "realmRoles": [
@@ -101,6 +103,7 @@
     },
     {
       "username": "service-account-test-subscriber-b",
+      "email": "test-subscriber-b@example.com",
       "enabled": true,
       "serviceAccountClientId": "test-subscriber-b",
       "realmRoles": [

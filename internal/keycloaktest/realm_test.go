@@ -49,6 +49,9 @@ func assertAPIToken(t *testing.T, got map[string]any, issuer, role string) {
 	if got["sub"] == "" || got["preferred_username"] == "" {
 		t.Errorf("sub = %v, preferred_username = %v, want both set", got["sub"], got["preferred_username"])
 	}
+	if email, _ := got["email"].(string); email == "" {
+		t.Errorf("email = %v, want it set; the API allows no user without one", got["email"])
+	}
 	if lifetime := got["exp"].(float64) - got["iat"].(float64); lifetime != 300 {
 		t.Errorf("token lifetime = %v seconds, want 300", lifetime)
 	}

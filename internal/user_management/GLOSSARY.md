@@ -5,7 +5,7 @@ Who the API's users are and what they may do.
 ## Language
 
 **User**:
-A person or **Service account** known to the API, with its own permanent id and exactly one **Role**.
+A person or **Service account** known to the API, with its own permanent id, an email address and exactly one **Role**.
 _Avoid_: Account, username
 
 **Identity**:
