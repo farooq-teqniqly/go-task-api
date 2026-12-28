@@ -62,6 +62,7 @@ func connectPool(ctx context.Context, url string, window time.Duration) (*pgxpoo
 	if err != nil {
 		return nil, invalidURLError(url)
 	}
+	cfg.ConnConfig.Tracer = queryTracer{}
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("opening database pool: %w", err)

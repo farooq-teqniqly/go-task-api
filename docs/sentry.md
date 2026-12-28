@@ -36,6 +36,7 @@ Nothing, unless `SENTRY_DSN` is set. With it:
 | A panic while handling a request | An issue |
 | A record at `info` or above (or `LOG_LEVEL`, if higher) | A log |
 | A request, except `/readyz` and `/openapi.yaml` | A trace |
+| A database query in a traced request | A [span](#spans) in that trace |
 
 The first row is the one to remember. Go has no exceptions: a failure is an `error` value that
 a handler receives, logs and turns into a 500. Nothing is thrown, so nothing would be caught
@@ -50,6 +51,18 @@ slog.ErrorContext(r.Context(), "listing tasks failed", "error", err)
 
 An `error` value, or text under the key `error`, becomes the issue's title and type. The
 attributes appear under **log** on the event.
+
+### Spans
+
+| Span | Operation | Description | Status |
+|---|---|---|---|
+| One for each Postgres query, including `begin`, `commit` and `rollback` | `db.sql.query` | The SQL text, with `$1` placeholders | `ok` or `internal_error` |
+
+A span carries `db.system` as `postgresql`, and never the argument values or the database's
+error text, which can hold titles and email addresses. The SQL text is sent as written, so
+pass every value as an argument and do not build it into the statement. Time spent waiting for
+a free connection has no span of its own. Queries outside a request, such as the migrations at
+startup, are not traced.
 
 ### Data that leaves the machine
 
@@ -267,6 +280,8 @@ context imports Sentry.
   handler does not raise them.
 - `run` adds `sentryMiddleware` to the [request pipeline](request-pipeline.md). It traces the
   request and reports a panic.
+- `openStore` gives the connection pool [`queryTracer`](../cmd/api/query_tracer.go), which adds
+  the query spans. A new query needs nothing.
 - `newHandler` puts `sentryUser` just inside sign-in, to set the user id on the request's
   trace and events.
 - `main` waits up to two seconds for queued events before the process exits.
@@ -284,7 +299,5 @@ Tests do not reach Sentry: they use the SDK's in-memory transport.
 
 ## Not set up yet
 
-- [#98](https://github.com/farooq-teqniqly/go-task-api/issues/98): database queries are not
-  traced.
 - [#99](https://github.com/farooq-teqniqly/go-task-api/issues/99): alerts have not been set up
   or checked.
