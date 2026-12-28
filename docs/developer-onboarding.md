@@ -119,8 +119,8 @@ The server listens on `127.0.0.1`, on the port in the `PORT` environment variabl
 `GET /readyz` needs a [Keycloak](keycloak.md) access token in an `Authorization: Bearer`
 header, with exactly one of the `administrator` and `subscriber` roles and an email address.
 A missing or unusable token is a 401, a wrong role or email a 403, and signing keys that
-cannot be fetched a 503. Each user sees only their own tasks, administrators included, and a
-user is recorded on their first request.
+cannot be fetched a 503. A subscriber sees and changes only their own tasks, an administrator
+anyone's, and a user is recorded on their first request.
 
 Two settings say which tokens to accept: `OIDC_ISSUER`, the exact `iss` claim (default
 `http://localhost:8081/realms/go-task-api`, the compose Keycloak), and `OIDC_KEYS_URL`, where

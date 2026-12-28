@@ -19,6 +19,10 @@ var (
 	errBodyTooLarge = errors.New("request body is too large")
 	// errBodyTimeout marks a request body the client did not finish sending in time.
 	errBodyTimeout = errors.New("timed out reading the request body")
+	// errBadQuery marks a query string that cannot be parsed or repeats a parameter.
+	errBadQuery = errors.New("query string is malformed or names owner more than once")
+	// errOwnerForbidden marks a subscriber naming an owner other than themself.
+	errOwnerForbidden = errors.New("only an administrator may name another owner")
 )
 
 // problemRule maps one expected error to a response. The first rule an error matches wins.
@@ -34,6 +38,9 @@ type problemRule struct {
 var problemRules = []problemRule{
 	{domain.ErrTaskNotFound, nethttp.StatusNotFound, domain.ErrTaskNotFound.Error()},
 	{domain.ErrInvalidTaskID, nethttp.StatusBadRequest, domain.ErrInvalidTaskID.Error()},
+	{errOwnerForbidden, nethttp.StatusForbidden, errOwnerForbidden.Error()},
+	{errBadQuery, nethttp.StatusBadRequest, errBadQuery.Error()},
+	{domain.ErrInvalidOwnerID, nethttp.StatusBadRequest, domain.ErrInvalidOwnerID.Error()},
 	{errBadBody, nethttp.StatusBadRequest, errBadBody.Error()},
 	{errInvalidText, nethttp.StatusBadRequest, errInvalidText.Error()},
 	{errBodyTooLarge, nethttp.StatusRequestEntityTooLarge, errBodyTooLarge.Error()},

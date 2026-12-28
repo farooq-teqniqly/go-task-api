@@ -96,28 +96,22 @@ func TestNewHandler_SignedInUser_OwnsTheTasksTheyCreate(t *testing.T) {
 	}
 }
 
-func TestNewHandler_AnotherUsersTask_LooksMissing(t *testing.T) {
+func TestNewHandler_XOwnerIDHeader_IsIgnored(t *testing.T) {
 	t.Parallel()
 	issuer := testsupport.NewIssuer(t)
 	h := handlerOverPostgres(t, pg.NewDatabase(t), issuer, slog.Default())
 	id, owner := createTask(t, h, tokenFor(t, issuer, "ada", "subscriber"))
+	other := bearer(tokenFor(t, issuer, "grace", "subscriber"))
+	other["X-Owner-ID"] = owner
 
-	for _, role := range []string{"subscriber", "administrator"} {
-		t.Run(role, func(t *testing.T) {
-			t.Parallel()
-			other := bearer(tokenFor(t, issuer, "other-"+role, role))
-			other["X-Owner-ID"] = owner
+	got := send(h, http.MethodGet, "/tasks/"+id, other, "")
+	list := send(h, http.MethodGet, "/tasks", other, "")
 
-			got := send(h, http.MethodGet, "/tasks/"+id, other, "")
-			list := send(h, http.MethodGet, "/tasks", other, "")
-
-			if got.status != http.StatusNotFound {
-				t.Errorf("GET another's task = %d, want 404", got.status)
-			}
-			if list.status != http.StatusOK || strings.TrimSpace(list.body) != "[]" {
-				t.Errorf("GET /tasks = %d %s, want an empty list", list.status, list.body)
-			}
-		})
+	if got.status != http.StatusNotFound {
+		t.Errorf("GET another's task = %d, want 404", got.status)
+	}
+	if list.status != http.StatusOK || strings.TrimSpace(list.body) != "[]" {
+		t.Errorf("GET /tasks = %d %s, want an empty list", list.status, list.body)
 	}
 }
 

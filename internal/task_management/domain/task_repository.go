@@ -6,7 +6,7 @@ import (
 )
 
 var (
-	// ErrTaskNotFound is returned when no task of the given owner has the requested id.
+	// ErrTaskNotFound is returned when no task in scope has the requested id.
 	ErrTaskNotFound = errors.New("task not found")
 	// ErrDuplicateTask is returned by Add when a task with the same id is already stored.
 	ErrDuplicateTask = errors.New("task already exists")
@@ -25,8 +25,8 @@ var (
 // call for adding it.
 //
 // Every method returns the context's error, without touching storage, if ctx is done.
-// Reads and deletes are scoped to an owner: another owner's task is reported as
-// ErrTaskNotFound, the same as a missing one, and a zero OwnerID is rejected with
+// Reads and deletes take a Scope: a task outside it is reported as ErrTaskNotFound, the
+// same as a missing one, and a nil Scope or a SingleOwner without an owner is rejected with
 // ErrOwnerIDRequired.
 type TaskRepository interface {
 	// Add stores a new task. It returns ErrTaskRequired if task is nil or has no id, and
@@ -36,13 +36,13 @@ type TaskRepository interface {
 	// returns ErrTaskRequired if task is nil or has no id, and ErrTaskNotFound if there is
 	// no such stored task, so it never recreates a deleted task.
 	Save(ctx context.Context, task *Task) error
-	// GetByID returns the owner's task with the given id, or ErrTaskNotFound if there is
+	// GetByID returns the task in scope with the given id, or ErrTaskNotFound if there is
 	// none.
-	GetByID(ctx context.Context, owner OwnerID, id TaskID) (*Task, error)
-	// List returns the owner's tasks in the order they were added, or an empty slice if
+	GetByID(ctx context.Context, scope Scope, id TaskID) (*Task, error)
+	// List returns the tasks in scope in the order they were added, or an empty slice if
 	// there are none.
-	List(ctx context.Context, owner OwnerID) ([]*Task, error)
-	// Delete removes the owner's task with the given id. It returns ErrTaskNotFound if
+	List(ctx context.Context, scope Scope) ([]*Task, error)
+	// Delete removes the task in scope with the given id. It returns ErrTaskNotFound if
 	// there is none.
-	Delete(ctx context.Context, owner OwnerID, id TaskID) error
+	Delete(ctx context.Context, scope Scope, id TaskID) error
 }

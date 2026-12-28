@@ -30,3 +30,23 @@ func (c Caller) ID() OwnerID { return c.id }
 
 // Role returns what the caller may do.
 func (c Caller) Role() Role { return c.role }
+
+// Scope returns the tasks the caller may act on: every task for an administrator, and only
+// their own for anyone else.
+func (c Caller) Scope() Scope {
+	if c.role.name == administrator {
+		return EveryOwner{}
+	}
+
+	return OwnedBy(c.id)
+}
+
+// ScopeTo returns the Scope of owner's tasks, and whether the caller may name that owner:
+// an administrator may name anyone, everyone else only themself.
+func (c Caller) ScopeTo(owner OwnerID) (Scope, bool) {
+	if c.role.name != administrator && owner != c.id {
+		return nil, false
+	}
+
+	return OwnedBy(owner), true
+}

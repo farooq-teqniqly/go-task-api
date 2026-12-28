@@ -14,11 +14,13 @@ var ErrInvalidRole = errors.New("invalid role")
 // the two in step.
 type Role struct{ name string }
 
+const administrator = "administrator"
+
 // ParseRole returns the role called name. It returns an error wrapping ErrInvalidRole for any
 // other name.
 func ParseRole(name string) (Role, error) {
 	switch name {
-	case "administrator", "subscriber":
+	case administrator, "subscriber":
 		return Role{name: name}, nil
 	default:
 		return Role{}, fmt.Errorf("%w: %q", ErrInvalidRole, name)

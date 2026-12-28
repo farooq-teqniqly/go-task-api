@@ -554,8 +554,8 @@ type overlappingRepository struct {
 	afterGet func()
 }
 
-func (r *overlappingRepository) GetByID(ctx context.Context, owner domain.OwnerID, id domain.TaskID) (*domain.Task, error) {
-	task, err := r.TaskRepository.GetByID(ctx, owner, id)
+func (r *overlappingRepository) GetByID(ctx context.Context, scope domain.Scope, id domain.TaskID) (*domain.Task, error) {
+	task, err := r.TaskRepository.GetByID(ctx, scope, id)
 	if hook := r.afterGet; hook != nil {
 		r.afterGet = nil
 		hook()
@@ -618,25 +618,25 @@ func (r *failingRepository) Add(ctx context.Context, task *domain.Task) error {
 	return r.TaskRepository.Add(ctx, task)
 }
 
-func (r *failingRepository) GetByID(ctx context.Context, owner domain.OwnerID, id domain.TaskID) (*domain.Task, error) {
+func (r *failingRepository) GetByID(ctx context.Context, scope domain.Scope, id domain.TaskID) (*domain.Task, error) {
 	if r.getErr != nil {
 		return nil, r.getErr
 	}
-	return r.TaskRepository.GetByID(ctx, owner, id)
+	return r.TaskRepository.GetByID(ctx, scope, id)
 }
 
-func (r *failingRepository) Delete(ctx context.Context, owner domain.OwnerID, id domain.TaskID) error {
+func (r *failingRepository) Delete(ctx context.Context, scope domain.Scope, id domain.TaskID) error {
 	if r.deleteErr != nil {
 		return r.deleteErr
 	}
-	return r.TaskRepository.Delete(ctx, owner, id)
+	return r.TaskRepository.Delete(ctx, scope, id)
 }
 
-func (r *failingRepository) List(ctx context.Context, owner domain.OwnerID) ([]*domain.Task, error) {
+func (r *failingRepository) List(ctx context.Context, scope domain.Scope) ([]*domain.Task, error) {
 	if r.listErr != nil {
 		return nil, r.listErr
 	}
-	return r.TaskRepository.List(ctx, owner)
+	return r.TaskRepository.List(ctx, scope)
 }
 
 func (r *failingRepository) Save(ctx context.Context, task *domain.Task) error {
@@ -901,5 +901,32 @@ func TestTaskHandler_UnexpectedFailure_LogsTheRequestID(t *testing.T) {
 
 	if got := logs.String(); !strings.Contains(got, "level=ERROR") || !strings.Contains(got, "request_id=req-123") {
 		t.Errorf("logs = %q, want an ERROR entry with request_id=req-123", got)
+	}
+}
+
+// The caller here is a subscriber. These requests go through the contract check, which holds
+// the owner parameter and its error responses to the OpenAPI document.
+func TestTaskHandler_List_OwnerQuery_ReturnsStatus(t *testing.T) {
+	t.Parallel()
+	h := newRoutes(t, newPostgresRepo(t), func() time.Time { return fixedNow })
+	tests := []struct {
+		name, query string
+		status      int
+	}{
+		{"own id", "?owner=" + ownerA, http.StatusOK},
+		{"another owner", "?owner=" + ownerB, http.StatusForbidden},
+		{"malformed owner", "?owner=nobody", http.StatusBadRequest},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			rec := do(t, h, http.MethodGet, "/tasks"+tt.query, ownerA, "")
+
+			if rec.Code != tt.status {
+				t.Errorf("status = %d, want %d; body = %s", rec.Code, tt.status, rec.Body)
+			}
+		})
 	}
 }

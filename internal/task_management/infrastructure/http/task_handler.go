@@ -5,6 +5,7 @@ package http
 import (
 	"errors"
 	nethttp "net/http"
+	"net/url"
 	"time"
 
 	"github.com/farooq-teqniqly/go-task-api/internal/task_management/domain"
@@ -93,16 +94,16 @@ func (h *TaskHandler) create(w nethttp.ResponseWriter, r *nethttp.Request) {
 }
 
 // get serves GET /tasks/{id}. It returns 200 with the task, 400 if the id is malformed, 401 or
-// 403 if sign-in refuses the caller, 404 if the caller owns no such task, 500 on an unexpected
-// failure, and 503 if the token cannot be checked.
+// 403 if sign-in refuses the caller, 404 if there is no such task or a subscriber does not own
+// it, 500 on an unexpected failure, and 503 if the token cannot be checked.
 func (h *TaskHandler) get(w nethttp.ResponseWriter, r *nethttp.Request) {
-	owner, id, err := ownerAndTaskID(r)
+	scope, id, err := scopeAndTaskID(r)
 	if err != nil {
 		fail(w, r, err)
 		return
 	}
 
-	task, err := h.repo.GetByID(r.Context(), owner, id)
+	task, err := h.repo.GetByID(r.Context(), scope, id)
 	if err != nil {
 		fail(w, r, err)
 		return
@@ -111,17 +112,20 @@ func (h *TaskHandler) get(w nethttp.ResponseWriter, r *nethttp.Request) {
 	writeJSON(w, r, nethttp.StatusOK, toTaskResponse(task))
 }
 
-// list serves GET /tasks. It returns 200 with the caller's tasks in creation order, or an
-// empty array if there are none, 401 or 403 if sign-in refuses the caller, 500 on an
-// unexpected failure, and 503 if the token cannot be checked.
+// list serves GET /tasks. It returns 200 with the tasks in creation order, or an empty array
+// if there are none: every task for an administrator, the caller's own for a subscriber, and
+// only the named owner's with ?owner=. It returns 400 if the query string or owner is
+// malformed or owner is repeated, 401 or 403 if sign-in refuses the caller, 403 if a
+// subscriber names another owner, 500 on an unexpected failure, and 503 if the token cannot be
+// checked.
 func (h *TaskHandler) list(w nethttp.ResponseWriter, r *nethttp.Request) {
-	owner, err := ownerFrom(r)
+	scope, err := listScope(r)
 	if err != nil {
 		fail(w, r, err)
 		return
 	}
 
-	tasks, err := h.repo.List(r.Context(), owner)
+	tasks, err := h.repo.List(r.Context(), scope)
 	if err != nil {
 		fail(w, r, err)
 		return
@@ -130,7 +134,40 @@ func (h *TaskHandler) list(w nethttp.ResponseWriter, r *nethttp.Request) {
 	writeJSON(w, r, nethttp.StatusOK, toTaskResponses(tasks))
 }
 
-// ownerFrom returns the id whose tasks the request acts on: the caller's own.
+// listScope returns which tasks a list request asks for. The query string is parsed here
+// because URL.Query drops what it cannot parse, which would widen an administrator's filtered
+// list to every task.
+func listScope(r *nethttp.Request) (domain.Scope, error) {
+	caller, err := callerFrom(r.Context())
+	if err != nil {
+		return nil, err
+	}
+
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return nil, errBadQuery
+	}
+	named, ok := query["owner"]
+	if !ok {
+		return caller.Scope(), nil
+	}
+	if len(named) != 1 {
+		return nil, errBadQuery
+	}
+
+	owner, err := domain.ParseOwnerID(named[0])
+	if err != nil {
+		return nil, err
+	}
+	scope, ok := caller.ScopeTo(owner)
+	if !ok {
+		return nil, errOwnerForbidden
+	}
+
+	return scope, nil
+}
+
+// ownerFrom returns the id that owns the tasks the request creates: the caller's own.
 func ownerFrom(r *nethttp.Request) (domain.OwnerID, error) {
 	caller, err := callerFrom(r.Context())
 	if err != nil {
@@ -140,35 +177,36 @@ func ownerFrom(r *nethttp.Request) (domain.OwnerID, error) {
 	return caller.ID(), nil
 }
 
-func ownerAndTaskID(r *nethttp.Request) (domain.OwnerID, domain.TaskID, error) {
-	owner, err := ownerFrom(r)
+func scopeAndTaskID(r *nethttp.Request) (domain.Scope, domain.TaskID, error) {
+	caller, err := callerFrom(r.Context())
 	if err != nil {
-		return domain.OwnerID{}, domain.TaskID{}, err
+		return nil, domain.TaskID{}, err
 	}
 
 	id, err := domain.ParseTaskID(r.PathValue("id"))
 	if err != nil {
-		return domain.OwnerID{}, domain.TaskID{}, err
+		return nil, domain.TaskID{}, err
 	}
 
-	return owner, id, nil
+	return caller.Scope(), id, nil
 }
 
 // transition returns the handler for POST /tasks/{id}/complete or /reopen, depending on
-// act. It loads the owner's task, applies act at the current time and saves it if that
+// act. It loads the task, applies act at the current time and saves it if that
 // changed anything: saving an unchanged copy could overwrite a change made since the load.
 // Both transitions are idempotent, so it returns 200 with the task even when nothing changed,
-// 400 if the id is malformed, 401 or 403 if sign-in refuses the caller, 404 if the caller owns
-// no such task, 500 on an unexpected failure, and 503 if the token cannot be checked.
+// 400 if the id is malformed, 401 or 403 if sign-in refuses the caller, 404 if there is no such
+// task or a subscriber does not own it, 500 on an unexpected failure, and 503 if the token
+// cannot be checked.
 func (h *TaskHandler) transition(act func(*domain.Task, time.Time)) nethttp.HandlerFunc {
 	return func(w nethttp.ResponseWriter, r *nethttp.Request) {
-		owner, id, err := ownerAndTaskID(r)
+		scope, id, err := scopeAndTaskID(r)
 		if err != nil {
 			fail(w, r, err)
 			return
 		}
 
-		task, err := h.repo.GetByID(r.Context(), owner, id)
+		task, err := h.repo.GetByID(r.Context(), scope, id)
 		if err != nil {
 			fail(w, r, err)
 			return
@@ -189,16 +227,16 @@ func (h *TaskHandler) transition(act func(*domain.Task, time.Time)) nethttp.Hand
 }
 
 // delete serves DELETE /tasks/{id}. It returns 204 with no body, 400 if the id is malformed,
-// 401 or 403 if sign-in refuses the caller, 404 if the caller owns no such task, 500 on an
-// unexpected failure, and 503 if the token cannot be checked.
+// 401 or 403 if sign-in refuses the caller, 404 if there is no such task or a subscriber does
+// not own it, 500 on an unexpected failure, and 503 if the token cannot be checked.
 func (h *TaskHandler) delete(w nethttp.ResponseWriter, r *nethttp.Request) {
-	owner, id, err := ownerAndTaskID(r)
+	scope, id, err := scopeAndTaskID(r)
 	if err != nil {
 		fail(w, r, err)
 		return
 	}
 
-	if err := h.repo.Delete(r.Context(), owner, id); err != nil {
+	if err := h.repo.Delete(r.Context(), scope, id); err != nil {
 		fail(w, r, err)
 		return
 	}

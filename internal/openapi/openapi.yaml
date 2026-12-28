@@ -3,8 +3,8 @@ info:
   title: go-task-api
   version: 0.1.0
   description: |
-    Task management. Every task belongs to the signed-in user who created it, and each user
-    sees only their own tasks.
+    Task management. Every task belongs to the signed-in user who created it. A subscriber
+    sees and changes only their own tasks; an administrator, anyone's.
 
     Every request, except `GET /openapi.yaml` and `GET /readyz`, needs a bearer access token
     from the configured Keycloak realm. The token must carry exactly one of the
@@ -131,10 +131,15 @@ paths:
           $ref: "#/components/responses/Unavailable"
     get:
       operationId: listTasks
-      summary: List your tasks
+      summary: List tasks
+      description: |
+        An administrator gets every task, a subscriber their own. A query string that cannot
+        be parsed gets a 400.
+      parameters:
+        - $ref: "#/components/parameters/Owner"
       responses:
         "200":
-          description: Your tasks in creation order, possibly none.
+          description: The tasks in creation order, possibly none.
           headers:
             X-Request-ID:
               $ref: "#/components/headers/RequestID"
@@ -144,10 +149,12 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/Task"
+        "400":
+          $ref: "#/components/responses/BadQuery"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          $ref: "#/components/responses/ForbiddenOwner"
         "500":
           $ref: "#/components/responses/InternalServerError"
         "503":
@@ -265,6 +272,17 @@ components:
       schema:
         type: string
         pattern: "^[A-Za-z0-9._-]{1,128}$"
+    Owner:
+      name: owner
+      in: query
+      required: false
+      description: |
+        Only this user's tasks, for example `USER-7K2QXM9PZT`, read as a task id is: case is
+        ignored, and `O` reads as `0` and `I` or `L` as `1`. A subscriber may name only
+        themself. An owner with no tasks, known or not, gives an empty list. Name it once.
+      schema:
+        type: string
+        pattern: "^[Uu][Ss][Ee][Rr]-[0-9A-TV-Za-tv-z]{10}$"
     TaskID:
       name: id
       in: path
@@ -369,6 +387,20 @@ components:
         application/problem+json:
           schema:
             $ref: "#/components/schemas/Problem"
+    BadQuery:
+      description: The query string or the named owner is invalid.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    ForbiddenOwner:
+      description: |
+        A subscriber named another owner, or the token is genuine but does not carry exactly one
+        of the two roles, or has no valid email address.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
     Unavailable:
       description: |
         The keys that verify tokens cannot be fetched, or the request was cancelled.
@@ -377,7 +409,7 @@ components:
           schema:
             $ref: "#/components/schemas/Problem"
     NotFound:
-      description: You have no task with this id.
+      description: There is no task with this id, or a subscriber does not own it.
       content:
         application/problem+json:
           schema:
