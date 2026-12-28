@@ -1,0 +1,103 @@
+# User management: authentication, authorization and audit
+
+Status: agreed design, not yet implemented. Terms are defined in the
+[glossary map](../../GLOSSARY-MAP.md).
+
+## Problem
+
+The API trusts the `X-Owner-ID` header, so any caller can claim to be any owner. There is no
+authentication, no roles, and no record of who did what.
+
+## Identity and login
+
+- Keycloak handles login and roles ([ADR 0003](../adr/0003-keycloak-is-the-identity-provider.md)).
+- People sign in with Google. An administrator creates each user in Keycloak and assigns the
+  role by hand; a Google account that was not pre-created is refused. No default role.
+- Developers get tokens through Bruno (authorization code with PKCE). Access tokens last
+  5 minutes.
+- The API validates signature, issuer, audience and expiry with `github.com/coreos/go-oidc`,
+  because the standard library has no JWT support.
+- `X-Owner-ID` is removed. Only `/readyz` and `/openapi.yaml` are anonymous.
+
+## Users
+
+- `user_management` stores issuer, subject, `USER-` id and latest email, created on the user's
+  first request ([ADR 0004](../adr/0004-api-owns-user-ids.md)). Roles are not stored.
+- `task_management` defines its own caller type (user id and role), filled in by `cmd/api`, so
+  neither context imports the other.
+
+## Authorization
+
+A token must carry exactly one of `task_administrator` or `task_subscriber`, otherwise 403.
+A missing or invalid token is 401.
+
+| Action | Subscriber | Administrator |
+|---|---|---|
+| Get, complete, reopen, delete own task | Yes | Yes |
+| Get, complete, reopen, delete another user's task | 404 | Yes |
+| List tasks | Own only | All, optionally filtered with `?owner=` |
+| Create a task | For self | For self or any known user; unknown owner is 422 |
+| Name another owner (`POST /tasks`, `?owner=`) | 403 | Yes |
+| `GET /users` | 403 | Yes |
+
+"Update" means complete and reopen; editing a title is out of scope.
+
+## Audit
+
+- A Postgres table owned by `task_management`, with no audit API
+  ([ADR 0005](../adr/0005-audit-in-the-task-transaction.md)).
+- Each entry records the actor's user id, email (service account username when there is no
+  email), action, task, task owner, time and outcome.
+- Outcomes are success, refused and not found. The caller sees 404 both for a missing task and
+  for another user's task, while the audit tells them apart.
+- Reads are recorded, with one entry per list request.
+- Invalid input and `GET /users` are not recorded. Requests without a valid token are only
+  logged.
+
+## Logging
+
+In addition to the existing access log and request id:
+
+| Event | Level | Includes |
+|---|---|---|
+| Token missing or rejected (401) | Info | Reason: expired, bad signature, wrong audience or issuer |
+| Valid token with no role or both roles (403) | Warn | Subject |
+| New user recorded | Info | `USER-` id |
+| Signing keys cannot be fetched (503) | Error | Underlying error |
+| Audit entry cannot be written (500) | Error | Action and task id |
+
+Log lines for an authenticated request carry the `USER-` id. Tokens, the `Authorization`
+header, client secrets and email addresses are never logged. Successes and ownership refusals
+are in the audit, so they get no log line of their own.
+
+## Running
+
+- `podman compose up` starts Keycloak with its own database on the existing Postgres. It also
+  runs in kind. Realm configuration is imported at startup, with secrets from the environment.
+- No public deployment or TLS. The API still listens on loopback by default.
+- Existing tasks are discarded.
+
+## Testing
+
+1. Go integration tests: a fake token issuer signs test JWTs, against real Postgres. This
+   covers the authorization table, audit entries and bad tokens.
+2. A few end-to-end tests against real Keycloak with a test realm of three service accounts
+   (two subscribers, one administrator).
+3. Manual Google login through Bruno.
+
+## Delivery
+
+Each step is its own pull request. The release is the state after the last one.
+
+1. Keycloak setup.
+2. Token validation and users; removes `X-Owner-ID`.
+3. Ownership and administrator rules.
+4. Audit.
+
+## To verify during implementation
+
+- Roles arrive in the `realm_access.roles` claim, and the API's audience needs an explicit
+  mapper. Neither was confirmed in the Keycloak docs.
+- The first-login flow settings that link a pre-created user and refuse unknown accounts
+  ([docs](https://www.keycloak.org/docs/latest/server_admin/index.html)).
+- The Google redirect URI for a local Keycloak.
