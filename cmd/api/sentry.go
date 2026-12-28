@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -106,7 +107,8 @@ func isLoggingFrame(f sentry.Frame) bool {
 	return f.Module == "log/slog" ||
 		strings.HasSuffix(f.Module, "/shared_kernel/logcontext") ||
 		strings.HasSuffix(f.Module, "/shared_kernel/requestid") ||
-		strings.HasSuffix(f.AbsPath, "cmd/api/sentry.go")
+		// A binary built with -trimpath sets only Filename.
+		strings.HasSuffix(cmp.Or(f.AbsPath, f.Filename), "cmd/api/sentry.go")
 }
 
 // sampleRate leaves the health checks out of tracing, because probes call them every few
