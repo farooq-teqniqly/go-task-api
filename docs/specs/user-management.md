@@ -25,7 +25,8 @@ authentication, no roles, and no record of who did what.
 
 - `user_management` stores issuer, subject, `USER-` id and latest email, created on the user's
   first request ([ADR 0004](../adr/0004-api-owns-user-ids.md)). Roles are not stored.
-- Every user has an email, service accounts included. One without an email is not allowed.
+- Every user has an email, service accounts included. One without a valid email address is not
+  allowed.
 - `task_management` defines its own caller type (user id and role), filled in by `cmd/api`, so
   neither context imports the other.
 
