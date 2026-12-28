@@ -11,7 +11,7 @@ interval="${3:-30}"
 
 # Prints one line per thing still missing for the head commit, and nothing when all is in.
 missing() {
-  local sha comments runs statuses
+  local sha current comments runs statuses
   sha="$(gh api "repos/{owner}/{repo}/pulls/$pr" --jq .head.sha)" || return 1
   comments="$(gh api --paginate "repos/{owner}/{repo}/issues/$pr/comments")" || return 1
   runs="$(gh api --paginate "repos/{owner}/{repo}/commits/$sha/check-runs")" || return 1
@@ -37,7 +37,13 @@ missing() {
   ' <<<"$runs" || return 1
 
   jq -rs 'add // [] | group_by(.context) | map(max_by(.updated_at)) | .[]
-    | select(.state == "pending") | "status \(.context): pending"' <<<"$statuses"
+    | select(.state == "pending") | "status \(.context): pending"' <<<"$statuses" || return 1
+
+  # A push during the reads above would turn them into an all-clear for the old commit.
+  current="$(gh api "repos/{owner}/{repo}/pulls/$pr" --jq .head.sha)" || return 1
+  if [ "$current" != "$sha" ]; then
+    echo "head moved to $current"
+  fi
 }
 
 SECONDS=0
