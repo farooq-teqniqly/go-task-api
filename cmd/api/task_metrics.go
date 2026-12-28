@@ -24,7 +24,7 @@ type meteredStore struct{ store }
 // Add counts the store's Add.
 func (s meteredStore) Add(ctx context.Context, task *domain.Task, attempt domain.Attempt) error {
 	err := s.store.Add(ctx, task, attempt)
-	countOperation(ctx, attempt, outcomeOf(err))
+	countResult(ctx, attempt, err)
 
 	return err
 }
@@ -32,7 +32,7 @@ func (s meteredStore) Add(ctx context.Context, task *domain.Task, attempt domain
 // Save counts the store's Save.
 func (s meteredStore) Save(ctx context.Context, task *domain.Task, attempt domain.Attempt) error {
 	err := s.store.Save(ctx, task, attempt)
-	countOperation(ctx, attempt, outcomeOf(err))
+	countResult(ctx, attempt, err)
 
 	return err
 }
@@ -42,7 +42,7 @@ func (s meteredStore) GetByID(ctx context.Context, scope domain.Scope, id domain
 	attempt domain.Attempt,
 ) (*domain.Task, error) {
 	task, err := s.store.GetByID(ctx, scope, id, attempt)
-	countOperation(ctx, attempt, outcomeOf(err))
+	countResult(ctx, attempt, err)
 
 	return task, err
 }
@@ -54,7 +54,7 @@ func (s meteredStore) GetForChange(ctx context.Context, scope domain.Scope, id d
 ) (*domain.Task, error) {
 	task, err := s.store.GetForChange(ctx, scope, id, attempt)
 	if err != nil {
-		countOperation(ctx, attempt, outcomeOf(err))
+		countResult(ctx, attempt, err)
 	}
 
 	return task, err
@@ -63,7 +63,7 @@ func (s meteredStore) GetForChange(ctx context.Context, scope domain.Scope, id d
 // List counts the store's List.
 func (s meteredStore) List(ctx context.Context, scope domain.Scope, attempt domain.Attempt) ([]*domain.Task, error) {
 	tasks, err := s.store.List(ctx, scope, attempt)
-	countOperation(ctx, attempt, outcomeOf(err))
+	countResult(ctx, attempt, err)
 
 	return tasks, err
 }
@@ -71,7 +71,7 @@ func (s meteredStore) List(ctx context.Context, scope domain.Scope, attempt doma
 // Delete counts the store's Delete.
 func (s meteredStore) Delete(ctx context.Context, scope domain.Scope, id domain.TaskID, attempt domain.Attempt) error {
 	err := s.store.Delete(ctx, scope, id, attempt)
-	countOperation(ctx, attempt, outcomeOf(err))
+	countResult(ctx, attempt, err)
 
 	return err
 }
@@ -83,7 +83,9 @@ func (s meteredStore) RecordRefusal(ctx context.Context, owner domain.OwnerID, a
 	if err != nil {
 		outcome = errorOutcome
 	}
-	countOperation(ctx, attempt, outcome)
+	if !clientWentAway(ctx, err) {
+		countOperation(ctx, attempt, outcome)
+	}
 
 	return err
 }
@@ -91,9 +93,25 @@ func (s meteredStore) RecordRefusal(ctx context.Context, owner domain.OwnerID, a
 // RecordAttempt counts the store's RecordAttempt.
 func (s meteredStore) RecordAttempt(ctx context.Context, task *domain.Task, attempt domain.Attempt) error {
 	err := s.store.RecordAttempt(ctx, task, attempt)
-	countOperation(ctx, attempt, outcomeOf(err))
+	countResult(ctx, attempt, err)
 
 	return err
+}
+
+// countResult counts an operation by the error it ended with, unless the client went away.
+func countResult(ctx context.Context, attempt domain.Attempt, err error) {
+	if !clientWentAway(ctx, err) {
+		countOperation(ctx, attempt, outcomeOf(err))
+	}
+}
+
+// clientWentAway reports whether err only says that the request was canceled, which is not a
+// server fault. It follows the task handlers' rule: an audit entry cut short is still a fault.
+func clientWentAway(ctx context.Context, err error) bool {
+	var auditErr *domain.AuditError
+
+	return !errors.As(err, &auditErr) &&
+		errors.Is(err, context.Canceled) && errors.Is(ctx.Err(), context.Canceled)
 }
 
 func outcomeOf(err error) string {

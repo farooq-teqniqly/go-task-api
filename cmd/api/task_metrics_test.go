@@ -49,7 +49,7 @@ func (a meteredAPI) send(t *testing.T, subject, role, method, path, body string)
 	return w
 }
 
-// metrics returns every metric sent so far with the given name.
+// metricsNamed returns every metric sent so far with the given name.
 func metricsNamed(client *sentry.Client, transport *sentry.MockTransport, name string) []sentry.Metric {
 	client.Flush(sentryFlushTimeout)
 	var found []sentry.Metric
@@ -251,6 +251,48 @@ func TestConnectPool_Acquire_RecordsTheWait(t *testing.T) {
 			}
 			if tt.held && wait < 90 {
 				t.Errorf("wait = %vms, want the 100ms timeout", wait)
+			}
+		})
+	}
+}
+
+type failingList struct {
+	store
+	err error
+}
+
+func (s failingList) List(context.Context, domain.Scope, domain.Attempt) ([]*domain.Task, error) {
+	return nil, s.err
+}
+
+// A request cannot be canceled at a chosen time through sign-in, so these call the decorator.
+func TestMeteredStore_CanceledCall_IsNotCountedAsAServerFault(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		err      error
+		canceled bool
+		want     int
+	}{
+		{name: "client went away", err: context.Canceled, canceled: true},
+		{name: "canceled while the request is live", err: context.Canceled, want: 1},
+		{name: "audit cut short", err: &domain.AuditError{Err: context.Canceled}, canceled: true, want: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			ctx, client, transport := contextWithProductionSentry(t)
+			ctx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			if tt.canceled {
+				cancel()
+			}
+
+			_, _ = meteredStore{failingList{err: tt.err}}.List(ctx, domain.EveryOwner{}, domain.Attempt{})
+
+			if got := len(metricsNamed(client, transport, "tasks.operations")); got != tt.want {
+				t.Errorf("counted %d, want %d", got, tt.want)
 			}
 		})
 	}

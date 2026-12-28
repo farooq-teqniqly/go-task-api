@@ -36,15 +36,16 @@ func TestStartSampler_Running_RecordsGaugesAndPausesUntilStopped(t *testing.T) {
 		{name: "runtime.gc_pause", kind: sentry.MetricTypeDistribution, unit: sentry.UnitMillisecond, check: func(v float64) bool { return v >= 0 }},
 	}
 	for _, tt := range tests {
-		found := metricsNamed(client, transport, tt.name)
-		if len(found) == 0 {
-			t.Errorf("%s was not recorded", tt.name)
-			continue
-		}
-		value, _ := found[0].Value.Float64()
-		if found[0].Type != tt.kind || found[0].Unit != tt.unit || !tt.check(value) {
-			t.Errorf("%s = %s %v %q", tt.name, found[0].Type, value, found[0].Unit)
-		}
+		t.Run(tt.name, func(t *testing.T) {
+			found := metricsNamed(client, transport, tt.name)
+			if len(found) == 0 {
+				t.Fatal("not recorded")
+			}
+			value, _ := found[0].Value.Float64()
+			if found[0].Type != tt.kind || found[0].Unit != tt.unit || !tt.check(value) {
+				t.Errorf("metric = %s %v %q", found[0].Type, value, found[0].Unit)
+			}
+		})
 	}
 
 	before := len(metricsNamed(client, transport, "runtime.goroutines"))
