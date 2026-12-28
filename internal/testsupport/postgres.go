@@ -30,6 +30,12 @@ const (
 	dropTimeout    = 30 * time.Second
 )
 
+// waitFor sets how a container is judged ready. testcontainers.WithWaitStrategy would cap the
+// whole wait at 60 seconds, whatever the strategy's own startup timeout says.
+func waitFor(strategy wait.Strategy) testcontainers.CustomizeRequestOption {
+	return testcontainers.WithWaitStrategyAndDeadline(startupTimeout, strategy)
+}
+
 // Postgres is one running Postgres container. It hands each test its own empty database.
 type Postgres struct {
 	base *url.URL
@@ -46,7 +52,7 @@ func StartPostgres(ctx context.Context) (*Postgres, error) {
 		tcpostgres.WithDatabase("postgres"),
 		tcpostgres.WithUsername("postgres"),
 		tcpostgres.WithPassword(randomPassword()),
-		testcontainers.WithWaitStrategy(
+		waitFor(
 			wait.ForLog("database system is ready to accept connections").
 				WithOccurrence(2).WithStartupTimeout(startupTimeout)),
 	)

@@ -53,7 +53,7 @@ func StartKeycloak(ctx context.Context, realmDir string) (*Keycloak, error) {
 		}),
 		testcontainers.WithFiles(files...),
 		testcontainers.WithExposedPorts(keycloakPort),
-		testcontainers.WithWaitStrategy(
+		waitFor(
 			wait.ForHTTP("/realms/go-task-api-test/.well-known/openid-configuration").
 				WithPort(keycloakPort).WithStartupTimeout(startupTimeout)),
 	)
