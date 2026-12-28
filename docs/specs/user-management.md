@@ -19,6 +19,8 @@ authentication, no roles, and no record of who did what.
   5 minutes.
 - The API validates signature, issuer, audience and expiry with `github.com/coreos/go-oidc`,
   because the standard library has no JWT support.
+- The API caches Keycloak's signing keys: it fetches them again after 10 minutes, and at most
+  once every 10 seconds. If they cannot be fetched, keys already in use stay trusted.
 - `X-Owner-ID` is removed. Only `/readyz` and `/openapi.yaml` are anonymous.
 
 ## Users

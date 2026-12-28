@@ -77,13 +77,14 @@ internal/<context>/
   infrastructure/postgres/       Postgres repository and the context's SQL migrations
 internal/openapi/                hand-written OpenAPI description of the HTTP API, and serving it
 internal/archtest/               tests that enforce import rules and the image pins
-internal/testsupport/            starts the real Postgres and Keycloak containers tests use; never imported by production code
+internal/testsupport/            test helpers: real Postgres and Keycloak containers, and a fake token issuer; never imported by production code
 internal/keycloaktest/           tests of the realm files against a real Keycloak
 internal/shared_kernel/          technical building blocks shared by all contexts
   domainid/                      PREFIX-BODY Crockford base32 ids, e.g. TASK-7K2QXM9PZT
   requestid/                     X-Request-ID middleware, context accessors, slog handler
   accesslog/                     Debug-level one-line-per-request log
   safeheaders/                   Cache-Control no-store and nosniff on every routed response
+  problem/                       writes RFC 9457 problem responses
   migrate/                       applies a context's embedded SQL files to its own Postgres schema, one lock per schema
 ```
 
@@ -96,8 +97,9 @@ Underscores in package names (`task_management`, `user_management`) are intentio
 
 The `task_management` context is implemented end to end: domain, Postgres repository,
 and HTTP handler, wired in `cmd/api/main.go`. `shared_kernel/domainid`, `requestid`, `accesslog` and `safeheaders` are implemented and
-tested too. `user_management` has its domain and Postgres repository, which records who has
-signed in; `cmd/api` does not wire it in yet, so the running API does not create its schema.
+tested too. `user_management` has its domain, its Postgres repository, which records who has signed in,
+and middleware that verifies bearer tokens. `cmd/api` wires none of them in yet, so the
+running API does not create its schema and still trusts `X-Owner-ID`.
 
 For the architecture behind this layout (its style, the characteristics it favors, and the
 rules and guidelines that keep it in shape), see [Architecture](architecture.md).
