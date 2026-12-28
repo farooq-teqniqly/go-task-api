@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -30,7 +31,8 @@ var taskIDSegment = regexp.MustCompile(`^(\S+ /tasks/)[^/]+`)
 // SENTRY_TRACES_SAMPLE_RATE (default 1 in development and 0.1 elsewhere). It returns the
 // client options, the trace sample rate, and whether Sentry is on, which it is only with a
 // DSN. The SDK reads SENTRY_RELEASE itself. No DataCollection or SendDefaultPII is set, so
-// request bodies, cookies and credential headers are not sent.
+// request bodies, cookies and credential headers are not sent. Query strings are removed
+// from every event, because the SDK drops only values with credential-like names.
 func sentryOptions(getenv func(string) string) (sentry.ClientOptions, float64, bool, error) {
 	environment := getenv("SENTRY_ENVIRONMENT")
 	if environment == "" {
@@ -58,16 +60,26 @@ func sentryOptions(getenv func(string) string) (sentry.ClientOptions, float64, b
 		EnableTracing:    true,
 		BeforeSend: func(event *sentry.Event, _ *sentry.EventHint) *sentry.Event {
 			trimLoggingFrames(event)
+			removeQuery(event)
 			return event
 		},
 		TracesSampler: func(c sentry.SamplingContext) float64 { return sampleRate(c.Span.Name, rate) },
 		BeforeSendTransaction: func(event *sentry.Event, _ *sentry.EventHint) *sentry.Event {
 			event.Transaction = transactionName(event.Transaction)
+			removeQuery(event)
 			return event
 		},
 	}
 
 	return options, rate, dsn != "", nil
+}
+
+// removeQuery drops the query string of the event's request, which holds whatever the
+// client chose to send, such as an email address.
+func removeQuery(event *sentry.Event) {
+	if event.Request != nil {
+		event.Request.QueryString = ""
+	}
 }
 
 // trimLoggingFrames drops the logging calls from the end of each stack trace, so that an
@@ -198,16 +210,22 @@ func (h sentryEventHandler) WithGroup(name string) slog.Handler {
 	return h
 }
 
-// with returns a copy of h that carries a. The first error value becomes the exception.
+// with returns a copy of h that carries a. The first error value, or text under the key
+// error, becomes the exception.
 func (h sentryEventHandler) with(a slog.Attr) sentryEventHandler {
-	if err, ok := a.Value.Resolve().Any().(error); ok && h.err == nil {
-		h.err = err
+	value := a.Value.Resolve()
+	if h.err == nil {
+		if err, ok := value.Any().(error); ok {
+			h.err = err
+		} else if a.Key == "error" && value.Kind() == slog.KindString {
+			h.err = errors.New(value.String())
+		}
 	}
 	h.attrs = maps.Clone(h.attrs)
 	if h.attrs == nil {
 		h.attrs = map[string]any{}
 	}
-	h.attrs[h.prefix+a.Key] = a.Value.Resolve().String()
+	h.attrs[h.prefix+a.Key] = value.String()
 
 	return h
 }

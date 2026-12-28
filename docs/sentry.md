@@ -48,13 +48,13 @@ Log with the `*Context` methods, so the event carries the request id and the tra
 slog.ErrorContext(r.Context(), "listing tasks failed", "error", err)
 ```
 
-The value under an error attribute becomes the issue's title and type. The other attributes
-appear under **log** on the event.
+An `error` value, or text under the key `error`, becomes the issue's title and type. The
+attributes appear under **log** on the event.
 
 ### Data that leaves the machine
 
-Request bodies, cookies and credential headers are not sent. Everything you log is, including
-error strings, and so are request URLs, which contain task ids. Keep titles, email addresses,
+Request bodies, query strings, cookies and credential headers are not sent. Everything you
+log is, including error strings, and so are request paths, which contain task ids. Keep titles, email addresses,
 tokens and connection strings out of log messages and errors.
 
 ## Configuration

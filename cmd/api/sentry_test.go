@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -98,6 +99,22 @@ func TestSentryEventHandler_ErrorRecordWithoutError_CapturesMessage(t *testing.T
 	}
 }
 
+func TestSentryEventHandler_ErrorAsText_CapturesException(t *testing.T) {
+	t.Parallel()
+
+	ctx, transport := contextWithSentry(t)
+
+	slog.New(newSentryEventHandler()).ErrorContext(ctx, "request rejected", "error", "fetching keys: boom")
+
+	events := transport.Events()
+	if len(events) != 1 || len(events[0].Exception) == 0 {
+		t.Fatalf("events = %+v, want one with an exception", events)
+	}
+	if got := events[0].Exception[len(events[0].Exception)-1].Value; got != "fetching keys: boom" {
+		t.Errorf("exception value = %q", got)
+	}
+}
+
 func TestSentryEventHandler_BelowError_CapturesNothing(t *testing.T) {
 	t.Parallel()
 
@@ -154,6 +171,43 @@ func TestSentryOptions_Events_PointAtTheCodeThatFailed(t *testing.T) {
 				t.Errorf("last frame is %s in %s", last.Function, last.AbsPath)
 			}
 		})
+	}
+}
+
+func TestSentryOptions_RequestWithQuery_SendsNoQueryValues(t *testing.T) {
+	t.Parallel()
+
+	options, _, _, err := sentryOptions(func(key string) string { return map[string]string{"SENTRY_DSN": testDSN}[key] })
+	if err != nil {
+		t.Fatalf("sentryOptions: %v", err)
+	}
+	transport := &sentry.MockTransport{}
+	options.Transport = transport
+	client, err := sentry.NewClient(options)
+	if err != nil {
+		t.Fatalf("creating the Sentry client: %v", err)
+	}
+	ctx := sentry.SetHubOnContext(t.Context(), sentry.NewHub(client, sentry.NewScope()))
+	handler := sentryMiddleware(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		slog.New(newSentryEventHandler()).ErrorContext(r.Context(), "failed", "error", errors.New("boom"))
+	}))
+	r := httptest.NewRequestWithContext(ctx, http.MethodGet, "/tasks?email=alice@example.com", nil)
+
+	handler.ServeHTTP(httptest.NewRecorder(), r)
+	client.Flush(sentryFlushTimeout)
+
+	events := transport.Events()
+	if len(events) != 2 {
+		t.Fatalf("got %d events, want an error and a transaction", len(events))
+	}
+	for _, event := range events {
+		body, err := json.Marshal(event)
+		if err != nil {
+			t.Fatalf("encoding the event: %v", err)
+		}
+		if strings.Contains(string(body), "alice") {
+			t.Errorf("query value sent in %q event: %s", event.Type, body)
+		}
 	}
 }
 
