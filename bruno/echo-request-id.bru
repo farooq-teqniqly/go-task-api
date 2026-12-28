@@ -7,11 +7,10 @@ meta {
 get {
   url: {{baseUrl}}/tasks
   body: none
-  auth: none
+  auth: inherit
 }
 
 headers {
-  X-Owner-ID: {{ownerId}}
   X-Request-ID: bruno-request-id-1
 }
 

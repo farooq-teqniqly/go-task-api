@@ -11,7 +11,7 @@ get {
 }
 
 tests {
-  test("returns 200 with no body and no X-Owner-ID", function () {
+  test("returns 200 with no body and no token", function () {
     expect(res.status).to.equal(200);
     expect(res.body).to.be.empty;
   });

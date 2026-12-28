@@ -2,9 +2,52 @@ package postgres_test
 
 import (
 	"context"
+	"database/sql"
+	"io/fs"
 	"strings"
 	"testing"
+	"testing/fstest"
+
+	_ "github.com/jackc/pgx/v5/stdlib"
+
+	"github.com/farooq-teqniqly/go-task-api/internal/shared_kernel/migrate"
+	"github.com/farooq-teqniqly/go-task-api/internal/task_management/infrastructure/postgres"
 )
+
+// Tasks stored under an owner the caller merely named cannot be matched to a signed-in user.
+func TestMigrations_TasksFromBeforeSignIn_AreDeleted(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db, err := sql.Open("pgx", server.NewDatabase(t))
+	if err != nil {
+		t.Fatalf("opening database: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	const first = "0001_create_tasks.sql"
+	body, err := fs.ReadFile(postgres.Migrations(), first)
+	if err != nil {
+		t.Fatalf("reading %s: %v", first, err)
+	}
+	if err := migrate.Apply(ctx, db, postgres.Schema, fstest.MapFS{first: {Data: body}}); err != nil {
+		t.Fatalf("applying %s: %v", first, err)
+	}
+	if _, err := db.ExecContext(ctx, "INSERT INTO task_management.tasks (id, title, status, owner_id, created_at, updated_at) "+
+		"VALUES ('TASK-7K2QXM9PZT', 't', 'open', 'USER-7K2QXM9PZT', now(), now())"); err != nil {
+		t.Fatalf("inserting a task: %v", err)
+	}
+
+	if err := migrate.Apply(ctx, db, postgres.Schema, postgres.Migrations()); err != nil {
+		t.Fatalf("applying all migrations: %v", err)
+	}
+
+	var count int
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM task_management.tasks").Scan(&count); err != nil {
+		t.Fatalf("counting tasks: %v", err)
+	}
+	if count != 0 {
+		t.Errorf("tasks after migrating = %d, want 0", count)
+	}
+}
 
 func TestMigrations_TasksTable_RejectsRowsThatBreakAConstraint(t *testing.T) {
 	t.Parallel()

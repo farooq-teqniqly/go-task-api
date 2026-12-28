@@ -19,26 +19,45 @@ import (
 	"time"
 
 	"github.com/farooq-teqniqly/go-task-api/internal/shared_kernel/requestid"
+	"github.com/farooq-teqniqly/go-task-api/internal/testsupport"
 )
-
-const testOwner = "USER-7K2QXM9PZT"
 
 var testNow = func() time.Time { return time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC) }
 
 func postgresHandler(t *testing.T) http.Handler {
 	t.Helper()
+	h, _ := signedInHandler(t)
 
-	return handlerOverPostgres(t, pg.NewDatabase(t))
+	return h
 }
 
-func postTask(t *testing.T, baseURL, title string) (*http.Response, []byte) {
+// signedInHandler returns the API over an empty database and a token it accepts.
+func signedInHandler(t *testing.T) (http.Handler, string) {
+	t.Helper()
+	issuer := testsupport.NewIssuer(t)
+
+	return handlerOverPostgres(t, pg.NewDatabase(t), issuer, slog.Default()), tokenFor(t, issuer, "ada", "subscriber")
+}
+
+// tokenFor returns a token for subject, whose email is subject@example.com.
+func tokenFor(t *testing.T, issuer *testsupport.Issuer, subject, role string) string {
+	t.Helper()
+
+	return issuer.Token(t, map[string]any{
+		"sub":          subject,
+		"email":        subject + "@example.com",
+		"realm_access": map[string]any{"roles": []string{role}},
+	})
+}
+
+func postTask(t *testing.T, baseURL, token, title string) (*http.Response, []byte) {
 	t.Helper()
 
 	req, err := http.NewRequest(http.MethodPost, baseURL+"/tasks", strings.NewReader(`{"title":"`+title+`"}`))
 	if err != nil {
 		t.Fatalf("building request: %v", err)
 	}
-	req.Header.Set("X-Owner-ID", testOwner)
+	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := http.DefaultClient.Do(req)
@@ -57,11 +76,11 @@ func postTask(t *testing.T, baseURL, title string) (*http.Response, []byte) {
 
 func TestNewHandler_WiredGraph_CreatesThenReadsTask(t *testing.T) {
 	t.Parallel()
-	h := postgresHandler(t)
+	h, token := signedInHandler(t)
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 
-	created, body := postTask(t, srv.URL, "wired")
+	created, body := postTask(t, srv.URL, token, "wired")
 
 	if created.StatusCode != http.StatusCreated {
 		t.Fatalf("POST status = %d, want 201; body = %s", created.StatusCode, body)
@@ -73,7 +92,7 @@ func TestNewHandler_WiredGraph_CreatesThenReadsTask(t *testing.T) {
 		t.Fatalf("decoding %q: %v", body, err)
 	}
 	req, _ := http.NewRequest(http.MethodGet, srv.URL+created.Header.Get("Location"), nil)
-	req.Header.Set("X-Owner-ID", testOwner)
+	req.Header.Set("Authorization", "Bearer "+token)
 	got, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatalf("GET: %v", err)
@@ -167,10 +186,10 @@ func TestRun_ContextCancelled_ServesThenShutsDownGracefully(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	done := make(chan error, 1)
-	handler := postgresHandler(t)
+	handler, token := signedInHandler(t)
 	go func() { done <- run(ctx, ln, handler, slog.Default(), false) }()
 
-	resp, body := postTask(t, "http://"+ln.Addr().String(), "served")
+	resp, body := postTask(t, "http://"+ln.Addr().String(), token, "served")
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("POST status = %d, want 201; body = %s", resp.StatusCode, body)
 	}
@@ -306,7 +325,6 @@ func TestRun_LoopbackListenerForeignHost_Rejects(t *testing.T) {
 		t.Fatalf("building request: %v", err)
 	}
 	req.Host = "attacker.example"
-	req.Header.Set("X-Owner-ID", testOwner)
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -342,7 +360,7 @@ func TestRun_CancelledWithRequestInFlight_LetsItFinish(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	done := make(chan error, 1)
-	handler := postgresHandler(t)
+	handler, token := signedInHandler(t)
 	go func() { done <- run(ctx, ln, handler, slog.Default(), false) }()
 	conn, err := net.Dial("tcp", ln.Addr().String())
 	if err != nil {
@@ -353,8 +371,8 @@ func TestRun_CancelledWithRequestInFlight_LetsItFinish(t *testing.T) {
 		t.Fatalf("setting deadline: %v", err)
 	}
 	const body = `{"title":"in flight"}`
-	fmt.Fprintf(conn, "POST /tasks HTTP/1.1\r\nHost: localhost\r\nX-Owner-ID: %s\r\nContent-Length: %d\r\n"+
-		"Expect: 100-continue\r\n\r\n", testOwner, len(body))
+	fmt.Fprintf(conn, "POST /tasks HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer %s\r\nContent-Length: %d\r\n"+
+		"Expect: 100-continue\r\n\r\n", token, len(body))
 	reader := bufio.NewReader(conn)
 	// The server sends 100 Continue when the handler starts reading the body, so the request
 	// is known to be in flight.
@@ -552,7 +570,7 @@ func (l wildcardAddrListener) Addr() net.Addr {
 	return &net.TCPAddr{IP: net.IPv4zero, Port: l.Listener.Addr().(*net.TCPAddr).Port}
 }
 
-func startRun(t *testing.T, wrap func(net.Listener) net.Listener) string {
+func startRun(t *testing.T, handler http.Handler, wrap func(net.Listener) net.Listener) string {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -561,7 +579,6 @@ func startRun(t *testing.T, wrap func(net.Listener) net.Listener) string {
 	addr := ln.Addr().String()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	handler := postgresHandler(t)
 	go func() { done <- run(ctx, wrap(ln), handler, slog.Default(), false) }()
 	t.Cleanup(func() {
 		cancel()
@@ -581,7 +598,7 @@ type safeHeadersCase struct {
 	want   int
 }
 
-func assertSafeHeaders(t *testing.T, client *http.Client, tt safeHeadersCase) {
+func assertSafeHeaders(t *testing.T, client *http.Client, token string, tt safeHeadersCase) {
 	t.Helper()
 	req, err := http.NewRequest(tt.method, "http://"+tt.addr+tt.path, strings.NewReader(tt.body))
 	if err != nil {
@@ -591,7 +608,7 @@ func assertSafeHeaders(t *testing.T, client *http.Client, tt safeHeadersCase) {
 		req.Host = tt.host
 	}
 	if tt.body != "" {
-		req.Header.Set("X-Owner-ID", testOwner)
+		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set("Content-Type", "application/json")
 	}
 
@@ -614,16 +631,17 @@ func assertSafeHeaders(t *testing.T, client *http.Client, tt safeHeadersCase) {
 
 func TestRun_AnyResponse_CarriesSafeHeaders(t *testing.T) {
 	t.Parallel()
-	loopback := startRun(t, func(ln net.Listener) net.Listener { return ln })
-	wildcard := startRun(t, func(ln net.Listener) net.Listener { return wildcardAddrListener{ln} })
+	handler, token := signedInHandler(t)
+	loopback := startRun(t, handler, func(ln net.Listener) net.Listener { return ln })
+	wildcard := startRun(t, handler, func(ln net.Listener) net.Listener { return wildcardAddrListener{ln} })
 	noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 	tests := []safeHeadersCase{
 		{"task route", loopback, http.MethodGet, "/tasks", "", "", http.StatusUnauthorized},
 		{"created task", loopback, http.MethodPost, "/tasks", "", `{"title":"headers"}`, http.StatusCreated},
-		{"router 404", loopback, http.MethodGet, "/nope", "", "", http.StatusNotFound},
-		{"router 405", loopback, http.MethodPut, "/tasks", "", "", http.StatusMethodNotAllowed},
-		{"router redirect", loopback, http.MethodGet, "//tasks", "", "", http.StatusTemporaryRedirect},
+		{"unknown path without a token", loopback, http.MethodGet, "/nope", "", "", http.StatusUnauthorized},
+		{"unknown method without a token", loopback, http.MethodPut, "/tasks", "", "", http.StatusUnauthorized},
+		{"unclean path without a token", loopback, http.MethodGet, "//tasks", "", "", http.StatusUnauthorized},
 		{"OpenAPI document", loopback, http.MethodGet, "/openapi.yaml", "", "", http.StatusOK},
 		{"OpenAPI HEAD", loopback, http.MethodHead, "/openapi.yaml", "", "", http.StatusOK},
 		{"OpenAPI wrong method", loopback, http.MethodPost, "/openapi.yaml", "", "", http.StatusMethodNotAllowed},
@@ -635,7 +653,7 @@ func TestRun_AnyResponse_CarriesSafeHeaders(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			assertSafeHeaders(t, noRedirect, tt)
+			assertSafeHeaders(t, noRedirect, token, tt)
 		})
 	}
 }
@@ -665,7 +683,6 @@ func TestRun_RequiredHostCheckOnWiderBinding_RejectsForeignHost(t *testing.T) {
 		t.Fatalf("building request: %v", err)
 	}
 	req.Host = "attacker.example"
-	req.Header.Set("X-Owner-ID", testOwner)
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {

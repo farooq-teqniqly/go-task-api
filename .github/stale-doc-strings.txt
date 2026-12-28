@@ -6,3 +6,8 @@ unverified with this setup
 predates Postgres
 until a release includes
 go-task-api:0\.1\.0
+X-Owner-ID
+There is no authentication
+has no authentication
+does not check tokens
+openTaskRepository

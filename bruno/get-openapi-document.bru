@@ -11,7 +11,7 @@ get {
 }
 
 tests {
-  test("returns 200 as application/yaml without X-Owner-ID", function () {
+  test("returns 200 as application/yaml without a token", function () {
     expect(res.status).to.equal(200);
     expect(res.getHeader("content-type")).to.equal("application/yaml");
     expect(res.body).to.match(/^openapi:/m);

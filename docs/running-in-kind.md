@@ -4,11 +4,12 @@ A companion to the [developer onboarding guide](developer-onboarding.md). It run
 local [kind](https://kind.sigs.k8s.io/) cluster, with Postgres and [Keycloak](keycloak.md#in-kind), and exposes it with a `LoadBalancer` Service,
 which [cloud-provider-kind](https://github.com/kubernetes-sigs/cloud-provider-kind) fulfills.
 
-The API has no authentication. The load balancer address is reachable from your host, and any
-pod in the cluster can reach the Service. The `Host` check described in
+Every task route needs a Keycloak token (see [Running the API](developer-onboarding.md#running-the-api)),
+but there is no TLS. The load balancer address is reachable from your host, and any pod in the
+cluster can reach the Service. The `Host` check described in
 [Probes and the Host check](#probes-and-the-host-check) is not access control: a client sets
-that header itself, and `X-Owner-ID` is not verified. Use this setup only on a machine and a
-cluster you trust, and do not publish the address to a network.
+that header itself. Use this setup only on a machine and a cluster you trust, and do not publish
+the address to a network.
 
 ## Contents
 
@@ -132,6 +133,12 @@ instead (see [Run your own code](#run-your-own-code)).
 To check the whole API, run the [Bruno collection](developer-onboarding.md#end-to-end-tests-with-bruno)
 with the `kind` environment. The Service's address changes whenever cloud-provider-kind
 restarts, so read it from the cluster on each run instead of storing it:
+
+The collection signs in with Google through Keycloak, so keep
+`kubectl port-forward service/keycloak 8081:8080` running; the CLI cannot sign in, so give it a
+token as described in [End-to-end tests with Bruno](developer-onboarding.md#end-to-end-tests-with-bruno),
+or use the app. The API in kind accepts the `go-task-api` realm; for a test service account, set
+`OIDC_ISSUER` and `OIDC_KEYS_URL` to the `go-task-api-test` realm with `kubectl set env`.
 
 ```sh
 cd bruno
@@ -260,7 +267,7 @@ liveness probe does not touch the database.
 
 Calling the Service from another pod, by its Service name, also gets 421. Allowing that takes
 `REQUIRE_LOOPBACK_HOST=false`, which turns off the protection against DNS rebinding, and then
-any pod that can reach the Service can act as any owner. Do not do it in a cluster shared with
+a web page may be able to reach the API by DNS rebinding. Do not do it in a cluster shared with
 workloads you do not trust, or expose the Service outside your machine.
 
 ## Clean up

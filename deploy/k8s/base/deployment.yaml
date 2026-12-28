@@ -43,6 +43,12 @@ spec:
             # Kubernetes expands $(NAME) from variables defined earlier in this list.
             - name: DATABASE_URL
               value: postgres://$(POSTGRES_USER):$(POSTGRES_PASSWORD)@postgres:5432/$(POSTGRES_DB)?sslmode=disable
+            # The issuer is the address in the tokens, which a browser reaches through
+            # kubectl port-forward; the keys are fetched from the Service inside the cluster.
+            - name: OIDC_ISSUER
+              value: http://localhost:8081/realms/go-task-api
+            - name: OIDC_KEYS_URL
+              value: http://keycloak:8080/realms/go-task-api/protocol/openid-connect/certs
           # The image sets BIND_HOST and REQUIRE_LOOPBACK_HOST. The Host check stays on, so
           # probes must send a loopback Host or they get 421.
           # Readiness asks the database through /readyz, so an outage removes the pod from the

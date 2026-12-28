@@ -96,7 +96,12 @@ func (c contract) check(t testing.TB, r *http.Request, sent []byte, rec *httptes
 		return
 	}
 
-	request := &openapi3filter.RequestValidationInput{Request: r, PathParams: pathParams, Route: route}
+	// The routes sit behind the sign-in, which is not part of this package, so the
+	// document's bearer token requirement is not checked here.
+	request := &openapi3filter.RequestValidationInput{
+		Request: r, PathParams: pathParams, Route: route,
+		Options: &openapi3filter.Options{AuthenticationFunc: openapi3filter.NoopAuthenticationFunc},
+	}
 	if rec.Code < http.StatusMultipleChoices {
 		accepted := r.Clone(r.Context())
 		accepted.Body = io.NopCloser(bytes.NewReader(sent))
@@ -146,12 +151,12 @@ func TestOpenAPI_Operations_DocumentExactlyTheRoutesAndStatuses(t *testing.T) {
 	want := map[string][]string{
 		"GET /openapi.yaml":         {"200"},
 		"GET /readyz":               {"200", "503"},
-		"POST /tasks":               {"201", "400", "401", "408", "413", "500"},
-		"GET /tasks":                {"200", "401", "500"},
-		"GET /tasks/{id}":           {"200", "400", "401", "404", "500"},
-		"DELETE /tasks/{id}":        {"204", "400", "401", "404", "500"},
-		"POST /tasks/{id}/complete": {"200", "400", "401", "404", "500"},
-		"POST /tasks/{id}/reopen":   {"200", "400", "401", "404", "500"},
+		"POST /tasks":               {"201", "400", "401", "403", "408", "413", "500", "503"},
+		"GET /tasks":                {"200", "401", "403", "500", "503"},
+		"GET /tasks/{id}":           {"200", "400", "401", "403", "404", "500", "503"},
+		"DELETE /tasks/{id}":        {"204", "400", "401", "403", "404", "500", "503"},
+		"POST /tasks/{id}/complete": {"200", "400", "401", "403", "404", "500", "503"},
+		"POST /tasks/{id}/reopen":   {"200", "400", "401", "403", "404", "500", "503"},
 	}
 
 	got := map[string][]string{}
@@ -344,7 +349,7 @@ func alternateCase(s string) string {
 }
 
 // Only accepted requests are validated, and the handler tests send canonical ids, so they
-// cannot show that the id patterns match what the domain parses.
+// cannot show that the id pattern matches what the domain parses.
 func TestOpenAPI_IDPatterns_AnyForm_AcceptWhatTheDomainParses(t *testing.T) {
 	t.Parallel()
 	parameters := mustLoadContract(t).doc.Components.Parameters
@@ -354,7 +359,6 @@ func TestOpenAPI_IDPatterns_AnyForm_AcceptWhatTheDomainParses(t *testing.T) {
 		prefix    string
 		parse     func(string) error
 	}{
-		{"OwnerID", "USER", func(s string) error { _, err := domain.ParseOwnerID(s); return err }},
 		{"TaskID", "TASK", func(s string) error { _, err := domain.ParseTaskID(s); return err }},
 	}
 	forms := []struct {

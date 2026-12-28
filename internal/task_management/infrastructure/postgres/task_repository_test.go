@@ -18,10 +18,14 @@ import (
 	"github.com/farooq-teqniqly/go-task-api/internal/testsupport"
 )
 
-var template *testsupport.Template
+var (
+	server   *testsupport.Postgres
+	template *testsupport.Template
+)
 
 func TestMain(m *testing.M) {
 	os.Exit(testsupport.RunMain(m, func(pg *testsupport.Postgres) {
+		server = pg
 		var err error
 		template, err = pg.NewTemplate(context.Background(), func(ctx context.Context, db *sql.DB) error {
 			return migrate.Apply(ctx, db, postgres.Schema, postgres.Migrations())

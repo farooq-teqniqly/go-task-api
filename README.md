@@ -10,7 +10,7 @@ prerequisites, setup, project layout, git hooks, and commit conventions.
 ## Running locally
 
 One command starts Postgres and [Keycloak](docs/keycloak.md) for development; copy `.env.example`
-to `.env` first.
+to `.env` first. The API takes [bearer tokens from Keycloak](docs/developer-onboarding.md#running-the-api).
 
 ```sh
 cp .env.example .env

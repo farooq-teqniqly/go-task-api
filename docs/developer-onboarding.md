@@ -82,6 +82,7 @@ internal/keycloaktest/           tests of the realm files against a real Keycloa
 internal/shared_kernel/          technical building blocks shared by all contexts
   domainid/                      PREFIX-BODY Crockford base32 ids, e.g. TASK-7K2QXM9PZT
   requestid/                     X-Request-ID middleware, context accessors, slog handler
+  logcontext/                    lets inner handlers add attributes to every log entry of a request
   accesslog/                     Debug-level one-line-per-request log
   safeheaders/                   Cache-Control no-store and nosniff on every routed response
   problem/                       writes RFC 9457 problem responses
@@ -98,8 +99,8 @@ Underscores in package names (`task_management`, `user_management`) are intentio
 The `task_management` context is implemented end to end: domain, Postgres repository,
 and HTTP handler, wired in `cmd/api/main.go`. `shared_kernel/domainid`, `requestid`, `accesslog` and `safeheaders` are implemented and
 tested too. `user_management` has its domain, its Postgres repository, which records who has signed in,
-and middleware that verifies bearer tokens. `cmd/api` wires none of them in yet, so the
-running API does not create its schema and still trusts `X-Owner-ID`.
+and middleware that verifies bearer tokens. `cmd/api` puts that sign-in in front of every task route
+and hands the signed-in user to `task_management`.
 
 For the architecture behind this layout (its style, the characteristics it favors, and the
 rules and guidelines that keep it in shape), see [Architecture](architecture.md).
@@ -113,13 +114,21 @@ DATABASE_URL='postgres://tasks:change-me@127.0.0.1:5432/tasks?sslmode=disable' g
 ```
 
 The server listens on `127.0.0.1`, on the port in the `PORT` environment variable (default
-`8080`), and shuts down gracefully on Ctrl+C. There is no authentication yet: every task request
-names its owner in an `X-Owner-ID` header (for example `USER-7K2QXM9PZT`). A missing or
-malformed header gets a 401 without a `WWW-Authenticate` challenge: RFC 9110 asks for one,
-but there is no authentication scheme to name until real authentication replaces the header.
-Because anyone who can reach the port can act as any owner, listening beyond loopback has to
-be asked for with the `BIND_HOST` environment variable (for example `0.0.0.0`); do that only
-on a network you trust. While the listener is on a loopback address, or `REQUIRE_LOOPBACK_HOST`
+`8080`), and shuts down gracefully on Ctrl+C. Every request except `GET /openapi.yaml` and
+`GET /readyz` needs a [Keycloak](keycloak.md) access token in an `Authorization: Bearer`
+header, with exactly one of the `administrator` and `subscriber` roles and an email address.
+A missing or unusable token is a 401, a wrong role or email a 403, and signing keys that
+cannot be fetched a 503. Each user sees only their own tasks, administrators included, and a
+user is recorded on their first request.
+
+Two settings say which tokens to accept: `OIDC_ISSUER`, the exact `iss` claim (default
+`http://localhost:8081/realms/go-task-api`, the compose Keycloak), and `OIDC_KEYS_URL`, where
+the signing keys are fetched from (default: `<issuer>/protocol/openid-connect/certs`). Set both
+when the API reaches Keycloak at another address than the browser does, as in a container.
+
+There is no TLS, so whoever can watch the network can take a token and use it. Listening beyond
+loopback therefore has to be asked for with the `BIND_HOST` environment variable (for example
+`0.0.0.0`); do that only on a network you trust. While the listener is on a loopback address, or `REQUIRE_LOOPBACK_HOST`
 is `true`, a request whose `Host`
 header is not `localhost` or a loopback IP gets a plain-text 421, so a web page cannot reach
 the API by pointing its own domain name at your machine (DNS rebinding). Otherwise a wider
@@ -127,7 +136,8 @@ binding accepts any `Host`. Every response carries an `X-Request-ID` header (you
 one, and it is not authenticated, so use it to correlate log lines, not as proof of who
 called), and the server's log entries for that request include it as `request_id`. Logs go to
 stderr as `key=value` text. Set `LOG_LEVEL=debug` (default `info`; an unrecognized value logs a
-warning and uses `info`) to log every request with its id, status and duration:
+warning and uses `info`) to log every request with its id, status and duration (and, for a
+signed-in request, its `user_id`):
 `LOG_LEVEL=debug` in front of the command above. Task routes are registered in
 [`task_handler.go`](../internal/task_management/infrastructure/http/task_handler.go), and
 [`openapi.Mount`](../internal/openapi/openapi.go) serves the OpenAPI document.
@@ -141,14 +151,21 @@ required, because Postgres is the only store; see [Using Postgres](#using-postgr
 [request pipeline](request-pipeline.md).
 
 [`openapi.yaml`](../internal/openapi/openapi.yaml) describes the routes, their bodies, and
-their errors, and the running API serves it at `GET /openapi.yaml`, without `X-Owner-ID`. It is
+their errors, and the running API serves it at `GET /openapi.yaml`, without a token. It is
 written by hand, and the handler tests validate every task request they accept and every
 response against it, so a change to a route, DTO, or status needs the matching spec edit. The
 tests in `internal/openapi` check the document's own route. The mux's own 404 and 405 and the
 503 for a cancelled request are not part of either check.
 
+To call it by hand, sign in through [Bruno](#end-to-end-tests-with-bruno), or get a token for
+a service account of the test realm (start the API with `OIDC_ISSUER` set to
+`http://localhost:8081/realms/go-task-api-test`):
+
 ```sh
-curl -i -X POST localhost:8080/tasks -H "X-Owner-ID: USER-7K2QXM9PZT" \
+TOKEN=$(curl -s http://localhost:8081/realms/go-task-api-test/protocol/openid-connect/token \
+  -d grant_type=client_credentials -d client_id=test-subscriber-a \
+  -d client_secret="$KEYCLOAK_TEST_CLIENT_SECRET" | jq -r .access_token)
+curl -i -X POST localhost:8080/tasks -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" -d '{"title":"try it"}'
 ```
 
@@ -156,8 +173,8 @@ curl -i -X POST localhost:8080/tasks -H "X-Owner-ID: USER-7K2QXM9PZT" \
 
 Set `DATABASE_URL` to a PostgreSQL connection string. It is required: the API stores tasks in
 Postgres, so they survive a restart, and exits non-zero at startup without it. At startup it retries the first connection with backoff for about
-30 seconds, applies the context's pending migrations (see
-[`openTaskRepository`](../cmd/api/store.go)), and only then listens. If the database cannot be
+30 seconds, applies each context's pending migrations (see
+[`openStore`](../cmd/api/store.go)), and only then listens. If the database cannot be
 reached in that window, or a migration fails, the process exits non-zero with the error; it never
 falls back to another store.
 
@@ -214,7 +231,7 @@ The [`Dockerfile`](../Dockerfile) builds a static binary into a distroless, non-
 
 ```sh
 podman build -t go-task-api .
-podman run --rm -p 127.0.0.1:8080:8080 -e DATABASE_URL=... go-task-api
+podman run --rm -p 127.0.0.1:8080:8080 -e DATABASE_URL=... -e OIDC_ISSUER=... -e OIDC_KEYS_URL=... go-task-api
 ```
 
 The image exits at startup without `DATABASE_URL`. The [compose `api` profile](#using-postgres) sets it
@@ -222,8 +239,8 @@ for you.
 
 The image sets `BIND_HOST=0.0.0.0`, because a published port cannot reach a loopback
 listener inside the container. It also sets `REQUIRE_LOOPBACK_HOST=true`, which keeps the
-`Host` check described above, so call the API as `localhost` or a loopback IP. There is still
-no authentication, and a client on the network can send any `Host`, so keep the `127.0.0.1:`
+`Host` check described above, so call the API as `localhost` or a loopback IP. There is no
+TLS, and a client on the network can send any `Host`, so keep the `127.0.0.1:`
 prefix on `-p`. Without it, the port is published on all of the Podman host's interfaces. To
 use another port, change only the host side of `-p` (`127.0.0.1:9000:8080`); `-e PORT=...`
 moves the listener away from the published container port. Pass other settings with `-e`,
@@ -307,20 +324,24 @@ OpenAPI document. Each run creates its own task and deletes it, so you can run i
 without editing anything. Neither `go test` nor the git hooks run it;
 [CI](#continuous-integration) does.
 
-Start the API first ([Running the API](#running-the-api)), then pick one:
+Start the API first ([Running the API](#running-the-api)). The collection signs in to the
+`go-task-api` realm with your Google login (authorization code with PKCE), so you need
+[a user there](keycloak.md#add-a-user). Then pick one:
 
 - **App:** choose Open Collection, select the `bruno` folder, pick the `local`
   environment, and run the collection. To try requests one at a time, send
   `Create task` first: it stores the id that the task requests use.
-- **Command line:**
+- **Command line:** it cannot open a browser to sign in, so pass it a token in
+  `accessToken`, such as a service account's (see [Running the API](#running-the-api); the API
+  must then accept the test realm, which `API_REALM=go-task-api-test` sets for compose):
 
   ```sh
   npm install -g @usebruno/cli   # once; needs Node.js
   cd bruno
-  bru run --env local
+  bru run --env local --env-var "accessToken=$TOKEN"
   ```
 
-[`local.bru`](../bruno/environments/local.bru) holds the base URL and the owner id. The URL
+[`local.bru`](../bruno/environments/local.bru) holds the base URL and the Keycloak URL. The base URL
 uses `127.0.0.1` rather than `localhost` because the Bruno CLI may try only `::1` for
 `localhost`, where the API does not listen by default. For another port, add
 `--env-var baseUrl=http://127.0.0.1:9000`.
@@ -347,7 +368,7 @@ Work test first, so the contract check covers the new route from the start:
    route, DTO, or status changes later, update the matching request too: only CI runs the
    collection for you.
 
-A route that is not a task route and needs no owner header, like `/readyz`, is not registered in
+A route that is not a task route and needs no token, like `/readyz`, is not registered in
 `Routes`: it wraps the handler the way `openapi.Mount` does (see `ReadinessHandler.Mount`) and is
 wired in `newHandler`. Cover it with a test through `run`, as `TestRun_Readyz_...` does.
 
@@ -404,7 +425,7 @@ instead.
 | `changes` | On pull requests, detects whether anything that can affect the build changed |
 | `build` | `gofmt -l`, `go vet`, `go build`, `go test` with the race detector and coverage; the runner's Docker runs the Postgres test container |
 | `analyze` | After `build` passes, sends the sources and coverage to SonarQube Cloud on a separate runner and waits for the quality gate |
-| `e2e` | With Podman, starts Postgres and the [container image](#in-a-container) from the [compose profile](#using-postgres), checks that a foreign `Host` gets 421, runs the [Bruno collection](#end-to-end-tests-with-bruno) against it, then restarts the API and checks that a task is still there |
+| `e2e` | With Podman, starts Postgres, Keycloak and the [container image](#in-a-container) from the [compose profile](#using-postgres), checks that a foreign `Host` gets 421, runs the [Bruno collection](#end-to-end-tests-with-bruno) against it with a test service account's token, then restarts the API and checks that a task is still there |
 | `workflow-lint` | `actionlint` on the workflows and `shellcheck` on `.githooks/` |
 | `docs-lint` | `markdownlint-cli2` (rules in `.markdownlint-cli2.yaml`, including link fragments), and a check that no doc still says a phrase listed in `.github/stale-doc-strings.txt` |
 | `PR description` (its own workflow, so editing the description re-runs it) | Rejects a pull request description that carries a default tool attribution |
