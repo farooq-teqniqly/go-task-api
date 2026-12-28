@@ -1,0 +1,302 @@
+package http_test
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"log/slog"
+	nethttp "net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/farooq-teqniqly/go-task-api/internal/testsupport"
+	userhttp "github.com/farooq-teqniqly/go-task-api/internal/user_management/infrastructure/http"
+)
+
+type result struct {
+	response *httptest.ResponseRecorder
+	caller   userhttp.Caller
+	reached  bool
+	logs     string
+}
+
+func serve(t *testing.T, cfg userhttp.Config, authorization string) result {
+	t.Helper()
+
+	var logs bytes.Buffer
+	auth, err := userhttp.NewAuthenticator(cfg, slog.New(slog.NewTextHandler(&logs, nil)))
+	if err != nil {
+		t.Fatalf("NewAuthenticator: %v", err)
+	}
+	var got result
+	next := nethttp.HandlerFunc(func(_ nethttp.ResponseWriter, r *nethttp.Request) {
+		got.caller, got.reached = userhttp.CallerFromContext(r.Context())
+	})
+	req := httptest.NewRequest(nethttp.MethodGet, "/tasks", nil)
+	if authorization != "" {
+		req.Header.Set("Authorization", authorization)
+	}
+	got.response = httptest.NewRecorder()
+
+	auth.Require(next).ServeHTTP(got.response, req)
+
+	got.logs = logs.String()
+
+	return got
+}
+
+func configFor(issuer *testsupport.Issuer) userhttp.Config {
+	return userhttp.Config{Issuer: issuer.URL, Audience: "go-task-api", KeysURL: issuer.KeysURL}
+}
+
+func validClaims(roles ...string) map[string]any {
+	return map[string]any{
+		"email":        "ada@example.com",
+		"realm_access": map[string]any{"roles": roles},
+	}
+}
+
+func TestRequire_ValidToken_PassesTheCallerOn(t *testing.T) {
+	t.Parallel()
+	issuer := testsupport.NewIssuer(t)
+	for _, role := range []string{"administrator", "subscriber"} {
+		t.Run(role, func(t *testing.T) {
+			token := issuer.Token(t, validClaims("offline_access", role))
+
+			got := serve(t, configFor(issuer), "Bearer "+token)
+
+			if !got.reached {
+				t.Fatalf("next handler got no caller; status %d, logs %s", got.response.Code, got.logs)
+			}
+			if got.caller.Identity.Issuer() != issuer.URL || got.caller.Identity.Subject() != "subject-1" {
+				t.Errorf("identity = %q at %q", got.caller.Identity.Subject(), got.caller.Identity.Issuer())
+			}
+			if got.caller.Email.String() != "ada@example.com" {
+				t.Errorf("email = %q", got.caller.Email)
+			}
+			if got.caller.Role.String() != role {
+				t.Errorf("role = %q, want %q", got.caller.Role, role)
+			}
+		})
+	}
+}
+
+func assertProblem(t *testing.T, got result, status int, level string) {
+	t.Helper()
+
+	if got.reached {
+		t.Error("next handler ran for a rejected request")
+	}
+	if got.response.Code != status {
+		t.Errorf("status = %d, want %d", got.response.Code, status)
+	}
+	if contentType := got.response.Header().Get("Content-Type"); contentType != "application/problem+json" {
+		t.Errorf("content type = %q", contentType)
+	}
+	if !strings.Contains(got.logs, "level="+level) {
+		t.Errorf("logs = %q, want level %s", got.logs, level)
+	}
+}
+
+func TestRequire_UnacceptableToken_Is401AndLogsTheReason(t *testing.T) {
+	t.Parallel()
+	issuer, other := testsupport.NewIssuer(t), testsupport.NewIssuer(t)
+	with := func(claim string, value any) map[string]any {
+		claims := validClaims("subscriber")
+		claims[claim] = value
+		return claims
+	}
+	tests := map[string]struct {
+		authorization string
+		reason        string
+	}{
+		"no header":       {"", "missing token"},
+		"another scheme":  {"Basic YWRhOnNlY3JldA==", "missing token"},
+		"empty token":     {"Bearer ", "missing token"},
+		"not a token":     {"Bearer nonsense", "malformed token"},
+		"expired":         {"Bearer " + issuer.Token(t, with("exp", time.Now().Add(-time.Minute).Unix())), "expired"},
+		"no expiry":       {"Bearer " + issuer.Token(t, with("exp", nil)), "expired"},
+		"bad signature":   {"Bearer " + other.Token(t, with("iss", issuer.URL)), "bad signature"},
+		"wrong issuer":    {"Bearer " + issuer.Token(t, with("iss", "https://elsewhere.example")), "wrong issuer"},
+		"wrong audience":  {"Bearer " + issuer.Token(t, with("aud", "another-api")), "wrong audience"},
+		"not yet valid":   {"Bearer " + issuer.Token(t, with("nbf", time.Now().Add(time.Hour).Unix())), "invalid claims"},
+		"blank subject":   {"Bearer " + issuer.Token(t, with("sub", " ")), "invalid claims"},
+		"malformed roles": {"Bearer " + issuer.Token(t, with("realm_access", "administrator")), "invalid claims"},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			got := serve(t, configFor(issuer), tt.authorization)
+
+			assertProblem(t, got, nethttp.StatusUnauthorized, "INFO")
+			if !strings.Contains(got.logs, `reason="`+tt.reason+`"`) && !strings.Contains(got.logs, "reason="+tt.reason+"\n") {
+				t.Errorf("logs = %q, want reason %q", got.logs, tt.reason)
+			}
+			if challenge := got.response.Header().Get("WWW-Authenticate"); !strings.HasPrefix(challenge, "Bearer") {
+				t.Errorf("WWW-Authenticate = %q", challenge)
+			}
+		})
+	}
+}
+
+func TestRequire_LowercaseScheme_IsAccepted(t *testing.T) {
+	t.Parallel()
+	issuer := testsupport.NewIssuer(t)
+
+	got := serve(t, configFor(issuer), "bearer "+issuer.Token(t, validClaims("subscriber")))
+
+	if !got.reached {
+		t.Errorf("status %d, logs %s", got.response.Code, got.logs)
+	}
+}
+
+func TestRequire_UnacceptableCaller_Is403AndLogsOnlyTheSubject(t *testing.T) {
+	t.Parallel()
+	issuer := testsupport.NewIssuer(t)
+	with := func(claim string, value any) map[string]any {
+		claims := validClaims("subscriber")
+		claims[claim] = value
+		return claims
+	}
+	tests := map[string]map[string]any{
+		"neither role":         validClaims("offline_access"),
+		"no roles":             with("realm_access", nil),
+		"both roles":           validClaims("administrator", "subscriber"),
+		"no email":             with("email", nil),
+		"email not a string":   with("email", 42),
+		"email with a name":    with("email", "Ada <ada@example.com>"),
+		"email with no domain": with("email", "ada-at-example.com"),
+	}
+	for name, claims := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			got := serve(t, configFor(issuer), "Bearer "+issuer.Token(t, claims))
+
+			assertProblem(t, got, nethttp.StatusForbidden, "WARN")
+			if !strings.Contains(got.logs, "subject=subject-1") {
+				t.Errorf("logs = %q, want the subject", got.logs)
+			}
+			if strings.Contains(got.logs, "example.com") {
+				t.Errorf("logs = %q, want no email", got.logs)
+			}
+		})
+	}
+}
+
+func TestRequire_KeysCannotBeFetched_Is503AndLogsAnError(t *testing.T) {
+	t.Parallel()
+	issuer := testsupport.NewIssuer(t)
+	failing := httptest.NewServer(nethttp.NotFoundHandler())
+	t.Cleanup(failing.Close)
+	closed := httptest.NewServer(nethttp.NotFoundHandler())
+	closed.Close()
+	tests := map[string]string{
+		"the endpoint answers an error": failing.URL,
+		"nothing is listening":          closed.URL,
+	}
+	for name, keysURL := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			cfg := configFor(issuer)
+			cfg.KeysURL = keysURL
+
+			got := serve(t, cfg, "Bearer "+issuer.Token(t, validClaims("subscriber")))
+
+			assertProblem(t, got, nethttp.StatusServiceUnavailable, "ERROR")
+		})
+	}
+}
+
+func TestRequire_AnyOutcome_NeverLogsTheTokenOrHeader(t *testing.T) {
+	t.Parallel()
+	issuer, other := testsupport.NewIssuer(t), testsupport.NewIssuer(t)
+	unreachable := configFor(issuer)
+	unreachable.KeysURL = "http://127.0.0.1:0/keys"
+	tests := map[string]struct {
+		cfg   userhttp.Config
+		token string
+	}{
+		"accepted":      {configFor(issuer), issuer.Token(t, validClaims("subscriber"))},
+		"bad signature": {configFor(issuer), other.Token(t, validClaims("subscriber"))},
+		"forbidden":     {configFor(issuer), issuer.Token(t, validClaims())},
+		"no keys":       {unreachable, issuer.Token(t, validClaims("subscriber"))},
+		"malformed":     {configFor(issuer), "not-a-real-token"},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			got := serve(t, tt.cfg, "Bearer "+tt.token)
+
+			// Any one segment of a token is enough to leak something.
+			for _, part := range strings.Split(tt.token, ".") {
+				if strings.Contains(got.logs, part) {
+					t.Errorf("logs contain part of the token: %q", got.logs)
+				}
+			}
+		})
+	}
+}
+
+func TestNewAuthenticator_IncompleteConfig_ReturnsError(t *testing.T) {
+	t.Parallel()
+	complete := userhttp.Config{Issuer: "https://issuer.example", Audience: "go-task-api", KeysURL: "https://issuer.example/keys"}
+	tests := map[string]func(*userhttp.Config){
+		"no issuer":   func(c *userhttp.Config) { c.Issuer = "" },
+		"no audience": func(c *userhttp.Config) { c.Audience = " " },
+		"no keys URL": func(c *userhttp.Config) { c.KeysURL = "" },
+	}
+	for name, blank := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			cfg := complete
+			blank(&cfg)
+
+			_, err := userhttp.NewAuthenticator(cfg, slog.Default())
+
+			if !errors.Is(err, userhttp.ErrInvalidConfig) {
+				t.Errorf("error = %v", err)
+			}
+		})
+	}
+}
+
+func TestNewAuthenticator_NilLogger_ReturnsError(t *testing.T) {
+	t.Parallel()
+
+	_, err := userhttp.NewAuthenticator(userhttp.Config{Issuer: "i", Audience: "a", KeysURL: "k"}, nil)
+
+	if !errors.Is(err, userhttp.ErrLoggerRequired) {
+		t.Errorf("error = %v", err)
+	}
+}
+
+func TestRequire_ClientGoneWhileFetchingKeys_IsNotLoggedAsAnError(t *testing.T) {
+	t.Parallel()
+	issuer := testsupport.NewIssuer(t)
+	release := make(chan struct{})
+	slow := httptest.NewServer(nethttp.HandlerFunc(func(nethttp.ResponseWriter, *nethttp.Request) { <-release }))
+	t.Cleanup(slow.Close)
+	t.Cleanup(func() { close(release) }) // runs first, so Close is not left waiting
+	cfg := configFor(issuer)
+	cfg.KeysURL = slow.URL
+	var logs bytes.Buffer
+	auth, err := userhttp.NewAuthenticator(cfg, slog.New(slog.NewTextHandler(&logs, nil)))
+	if err != nil {
+		t.Fatalf("NewAuthenticator: %v", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	req := httptest.NewRequestWithContext(ctx, nethttp.MethodGet, "/tasks", nil)
+	req.Header.Set("Authorization", "Bearer "+issuer.Token(t, validClaims("subscriber")))
+
+	auth.Require(nethttp.NotFoundHandler()).ServeHTTP(httptest.NewRecorder(), req)
+
+	if got := logs.String(); !strings.Contains(got, "level=INFO") {
+		t.Errorf("logs = %q, want level INFO", got)
+	}
+}

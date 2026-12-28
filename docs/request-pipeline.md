@@ -56,7 +56,7 @@ sequenceDiagram
 The example is `POST /tasks`. `openapi.Mount` and `ReadinessHandler.Mount` sit between `guardHost`
 and the task routes: they answer `/openapi.yaml` and `/readyz` themselves and pass everything else
 on, so they are left out of the diagram. `/readyz` pings the database with a 2-second bound and
-answers 200 with no body, or a 503 problem through `writeProblem`; it needs no owner header.
+answers 200 with no body, or a 503 problem through `problem.Write`; it needs no owner header.
 Every task route has the same shape: parse the owner, parse the
 input, call the domain, call the repository, write a response.
 
@@ -71,7 +71,7 @@ sequenceDiagram
     participant Handler as TaskHandler.create
     participant Domain as domain
     participant Repo as postgres repository
-    participant Fail as fail and writeProblem
+    participant Fail as fail and problem.Write
 
     Client->>Server: POST /tasks with X-Owner-ID header and JSON body
     Note over Server: each request runs on its own goroutine
@@ -103,7 +103,7 @@ sequenceDiagram
 Things to notice:
 
 - **Headers before body.** `safeheaders.Middleware` is the outermost wrapper and sets its headers before the mux runs. The
-  response writers (`writeJSON`, `writeProblem`) set `Content-Type`, then call
+  response writers (`writeJSON`, `problem.Write` in `shared_kernel/problem`) set `Content-Type`, then call
   `WriteHeader`, then write the body. Headers set after `WriteHeader` are ignored.
 - **The request id is set before anything can fail.** `requestid.Middleware` sits
   just inside `safeheaders`, outside everything that can answer, so every response has an `X-Request-ID`, even a 421 or a router 404.

@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	nethttp "net/http"
 	"time"
+
+	"github.com/farooq-teqniqly/go-task-api/internal/shared_kernel/problem"
 )
 
 const (
@@ -71,7 +73,7 @@ func (h *ReadinessHandler) ready(w nethttp.ResponseWriter, r *nethttp.Request) {
 	}
 	if err != nil {
 		slog.WarnContext(r.Context(), "database is not ready", "error", err)
-		writeProblem(w, r, nethttp.StatusServiceUnavailable, "the database is not reachable")
+		problem.Write(w, r, nethttp.StatusServiceUnavailable, "the database is not reachable")
 		return
 	}
 
