@@ -125,7 +125,7 @@ func mustGet(t *testing.T, repo *postgres.TaskRepository, owner domain.OwnerID, 
 	t.Helper()
 	task, err := repo.GetForChange(context.Background(), domain.OwnedBy(owner), id, anAttempt)
 	if err != nil {
-		t.Fatalf("GetByID(%v) returned error %v", id, err)
+		t.Fatalf("GetForChange(%v) returned error %v", id, err)
 	}
 	return task
 }
@@ -310,6 +310,9 @@ func TestTaskRepository_DoneContext_ReturnsContextErrorWithoutTouchingStorage(t 
 			_, err := repo.GetForChange(ctx, domain.OwnedBy(owner), existing.ID(), anAttempt)
 			return err
 		}},
+		{name: "RecordRefusal", call: func(ctx context.Context, repo *postgres.TaskRepository, _ *domain.Task) error {
+			return repo.RecordRefusal(ctx, owner, anAttempt)
+		}},
 		{name: "List", call: func(ctx context.Context, repo *postgres.TaskRepository, _ *domain.Task) error {
 			_, err := repo.List(ctx, domain.OwnedBy(owner), anAttempt)
 			return err
@@ -449,6 +452,9 @@ func TestTaskRepository_ZeroOwner_ReturnsErrOwnerIDRequired(t *testing.T) {
 		{name: "GetByID", call: func(repo *postgres.TaskRepository, id domain.TaskID) error {
 			_, err := repo.GetByID(context.Background(), domain.OwnedBy(zero), id, anAttempt)
 			return err
+		}},
+		{name: "RecordRefusal", call: func(repo *postgres.TaskRepository, _ domain.TaskID) error {
+			return repo.RecordRefusal(context.Background(), zero, anAttempt)
 		}},
 		{name: "List", call: func(repo *postgres.TaskRepository, _ domain.TaskID) error {
 			_, err := repo.List(context.Background(), domain.OwnedBy(zero), anAttempt)
@@ -814,6 +820,9 @@ func TestTaskRepository_ZeroAttempt_ReturnsErrAttemptRequiredAndChangesNothing(t
 		{name: "GetForChange", call: func(_ *testing.T, repo *postgres.TaskRepository, existing *domain.Task) error {
 			_, err := repo.GetForChange(ctx, domain.OwnedBy(owner), existing.ID(), domain.Attempt{})
 			return err
+		}},
+		{name: "RecordRefusal", call: func(_ *testing.T, repo *postgres.TaskRepository, _ *domain.Task) error {
+			return repo.RecordRefusal(ctx, owner, domain.Attempt{})
 		}},
 		{name: "List", call: func(_ *testing.T, repo *postgres.TaskRepository, _ *domain.Task) error {
 			_, err := repo.List(ctx, domain.OwnedBy(owner), domain.Attempt{})

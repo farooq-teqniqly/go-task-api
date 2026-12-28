@@ -17,8 +17,8 @@ var (
 	ErrAttemptRequired = errors.New("attempt is required")
 )
 
-// Attempt is who tried to do what, and when. A TaskRepository records it in the audit with
-// the task it was made on. The zero value is not a valid attempt.
+// Attempt is who tried to do what, and when. A TaskRepository records it in the audit, with
+// the task it was made on if there is one. The zero value is not a valid attempt.
 type Attempt struct {
 	by     Caller
 	action Action

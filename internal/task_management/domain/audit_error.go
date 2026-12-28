@@ -2,8 +2,8 @@ package domain
 
 import "fmt"
 
-// AuditError is the failure to write an audit entry. The change it was written with shares its
-// transaction, so neither is stored without the other. TaskID is zero for an entry that names
+// AuditError is the failure to write an audit entry. The read or change it was written with
+// shares its transaction, so a change is not stored without it, and a read returns nothing. TaskID is zero for an entry that names
 // no task. If the failure is a commit whose answer
 // was lost, both may have been stored.
 type AuditError struct {

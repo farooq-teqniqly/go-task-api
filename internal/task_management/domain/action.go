@@ -2,7 +2,7 @@ package domain
 
 import "strconv"
 
-// Action is what a caller does to a task, as audit entries record it. The zero value is not
+// Action is what a caller does with a task, or with a list of them, as audit entries record it. The zero value is not
 // an action.
 type Action int
 

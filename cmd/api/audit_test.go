@@ -256,6 +256,11 @@ func TestNewHandler_RequestsOutsideTheAudit_WriteNoEntry(t *testing.T) {
 	admin := tokenFor(t, issuer, "root", "administrator")
 	dsn := pg.NewDatabase(t)
 	h := handlerOverPostgres(t, dsn, issuer, slog.Default())
+	expired := issuer.Token(t, map[string]any{"exp": testNow().Add(-time.Hour).Unix()})
+	bothRoles := issuer.Token(t, map[string]any{
+		"email":        "both@example.com",
+		"realm_access": map[string]any{"roles": []string{"subscriber", "administrator"}},
+	})
 	tests := []struct {
 		name, method, path, token, body string
 		status                          int
@@ -268,6 +273,8 @@ func TestNewHandler_RequestsOutsideTheAudit_WriteNoEntry(t *testing.T) {
 		{"list users", http.MethodGet, "/users", admin, "", http.StatusOK},
 		{"list users refused", http.MethodGet, "/users", ada, "", http.StatusForbidden},
 		{"no token", http.MethodGet, "/tasks", "", "", http.StatusUnauthorized},
+		{"expired token", http.MethodGet, "/tasks", expired, "", http.StatusUnauthorized},
+		{"both roles", http.MethodGet, "/tasks", bothRoles, "", http.StatusForbidden},
 		{"no role", http.MethodGet, "/tasks", tokenFor(t, issuer, "nobody", "other"), "", http.StatusForbidden},
 	}
 
