@@ -124,6 +124,10 @@ stop if the process is killed or hangs. The runtime keeps the last 256 pauses. N
 metrics cover the container, the node or Postgres. `db.pool.acquire_wait` includes the pings
 from `/readyz`, so it has values when the API is idle.
 
+The [go-task-api Health](https://teqniqly.sentry.io/dashboard/11277828/) dashboard charts these
+metrics. It shows every environment together until you choose one in its filter. It was made in
+Sentry and is not kept in this repository, so a new or renamed metric needs a change there too.
+
 ### Data that leaves the machine
 
 Request bodies, query strings, cookies and credential headers are not sent. Everything you
