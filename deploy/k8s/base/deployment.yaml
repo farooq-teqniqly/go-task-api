@@ -18,7 +18,7 @@ spec:
       automountServiceAccountToken: false
       containers:
         - name: go-task-api
-          image: ghcr.io/farooq-teqniqly/go-task-api:0.5.0
+          image: ghcr.io/farooq-teqniqly/go-task-api:0.6.0
           ports:
             - name: http
               containerPort: 8080
