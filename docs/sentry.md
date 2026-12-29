@@ -37,6 +37,7 @@ Nothing, unless `SENTRY_DSN` is set. With it:
 | A record at `info` or above (or `LOG_LEVEL`, if higher) | A log |
 | A request, except `/readyz` and `/openapi.yaml` | A trace |
 | A database query in a traced request | A [span](#spans) in that trace |
+| Task operations, the connection pool and the Go runtime | [Metrics](#metrics) |
 
 The first row is the one to remember. Go has no exceptions: a failure is an `error` value that
 a handler receives, logs and turns into a 500. Nothing is thrown, so nothing would be caught
@@ -91,16 +92,49 @@ not logged this way.
 stops the API at startup. It applies with Sentry off too; the compose `api` profile reads it
 from `.env`.
 
+### Metrics
+
+A metric is a number that Sentry aggregates, much like a `System.Diagnostics.Metrics`
+instrument. A counter is summed, a gauge is a reading at a moment, and a distribution keeps
+each value, for percentiles. Metrics are not sampled by `SENTRY_TRACES_SAMPLE_RATE`.
+
+| Metric | Type | What it measures |
+|---|---|---|
+| `tasks.operations` | Counter | One for each task request that reaches the repository, with `action` and `outcome` |
+| `db.pool.acquire_wait` | Distribution, ms | Each wait for a pool connection, failed ones included, but none from startup |
+| `db.pool.acquired_connections` | Gauge | Pool connections in use |
+| `runtime.memory_bytes` | Gauge, bytes | Memory the Go runtime holds and has not returned to the operating system. Compare it with the container's limit |
+| `runtime.goroutines` | Gauge | Goroutines |
+| `runtime.gc_pause` | Distribution, ms | The stop-the-world time of each garbage collection |
+
+`action` is `create`, `get`, `list`, `complete`, `reopen` or `delete`. `outcome` is:
+
+| Outcome | Meaning |
+|---|---|
+| `success` | Done, including completing a task that was already done |
+| `not_found` | No such task, or one the caller may not reach. The audit table tells them apart |
+| `refused` | The request named an owner the caller may not act for |
+| `error` | Anything else, such as the database failing |
+
+A request rejected before the repository, such as one with a malformed id or title, is not
+counted, and neither is one that its client cancels, unless that cut an audit write short.
+
+The gauges and GC pauses are read every 10 seconds, so a shorter spike can be missed, and they
+stop if the process is killed or hangs. The runtime keeps the last 256 pauses. None of the
+metrics cover the container, the node or Postgres. `db.pool.acquire_wait` includes the pings
+from `/readyz`, so it has values when the API is idle.
+
 ### Data that leaves the machine
 
 Request bodies, query strings, cookies and credential headers are not sent. Everything you
 log is, including error strings, and so are request paths, which contain task ids. Keep titles, email addresses,
 tokens and connection strings out of log messages and errors.
 
-The traces and events of a signed-in request also carry the caller's `USER-...` id, and no
+The traces, events and metrics of a signed-in request also carry the caller's `USER-...` id, and no
 email, username or IP address. It is the API's own id, so use it to filter by user or to count
 the users an issue affects. A request rejected at sign-in, or one whose user could not be
-recorded, has none.
+recorded, has none. The same is true of the metrics sent while signing in, by `/readyz` and by
+the 10-second readings.
 
 ## Set up
 
@@ -308,8 +342,11 @@ context imports Sentry.
 - `run` adds `sentryMiddleware` to the [request pipeline](request-pipeline.md). It traces the
   request and reports a panic.
 - `openStore` gives the connection pool [`queryTracer`](../cmd/api/query_tracer.go), which adds
-  the query spans and [logs slow and failed acquires](../cmd/api/acquire_tracer.go). A new query
+  the query spans and [measures and logs acquires](../cmd/api/acquire_tracer.go). A new query
   needs nothing.
+- `newHandler` wraps the store in [`meteredStore`](../cmd/api/task_metrics.go), which counts
+  task operations.
+- `serve` starts the [sampler](../cmd/api/metrics_sampler.go) for the pool and runtime gauges.
 - `newHandler` puts `sentryUser` just inside sign-in, to set the user id on the request's
   trace and events.
 - `main` waits up to two seconds for queued events before the process exits.

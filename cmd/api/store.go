@@ -32,7 +32,11 @@ const (
 type postgresStore struct {
 	*postgres.TaskRepository
 	*userpostgres.UserRepository
+	pool *pgxpool.Pool
 }
+
+// AcquiredConns returns how many of the pool's connections are in use.
+func (s postgresStore) AcquiredConns() int32 { return s.pool.Stat().AcquiredConns() }
 
 // openStore returns the store to serve from and a function that releases it.
 // Postgres is the only store: DATABASE_URL must be set, or it is an error. It opens a pool,
@@ -60,7 +64,7 @@ func openStore(ctx context.Context, getenv func(string) string, window time.Dura
 		return nil, nil, err
 	}
 
-	return postgresStore{postgres.NewTaskRepository(pool), userpostgres.NewUserRepository(pool)}, pool.Close, nil
+	return postgresStore{postgres.NewTaskRepository(pool), userpostgres.NewUserRepository(pool), pool}, pool.Close, nil
 }
 
 func connectPool(ctx context.Context, url string, window time.Duration, tracer queryTracer) (*pgxpool.Pool, error) {

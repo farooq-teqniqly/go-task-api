@@ -34,9 +34,10 @@ Not obvious from the code:
   other's, and implements `task_management`'s `UserDirectory` port over the user repository.
 - Both contexts' repositories are composed into one `store` in `cmd/api`, so their method names
   must not collide (`List` and `ListUsers`).
-- `requestid`, `logcontext`, `accesslog`, `safeheaders`, and Sentry are wired once, in `run`, and sign-in once,
-  in `newHandler`, which also gives Sentry the user id, so a new route needs none of them; see
-  [`docs/request-pipeline.md`](docs/request-pipeline.md).
+- `requestid`, `logcontext`, `accesslog`, `safeheaders`, and Sentry's request middleware are wired once, in
+  `run`, and sign-in once, in `newHandler`, which also gives Sentry the user id, so a new route needs none of
+  them; see [`docs/request-pipeline.md`](docs/request-pipeline.md). Sentry's other wiring is listed in
+  [`docs/sentry.md`](docs/sentry.md#how-it-is-wired).
 - `go test ./...` and the `pre-push` hook need a container runtime, because the tests start a
   real Postgres and Keycloak. On Podman, a manual `go test` needs `TESTCONTAINERS_RYUK_DISABLED=true`; see
   [Container runtime for tests](docs/developer-onboarding.md#container-runtime-for-tests).

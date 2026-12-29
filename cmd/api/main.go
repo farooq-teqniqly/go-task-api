@@ -93,6 +93,10 @@ func serve() error {
 		return err
 	}
 	defer closeStore()
+	if sentryEnabled {
+		// Deferred after closeStore, so it stops before the pool closes.
+		defer startSampler(ctx, sampleInterval, db.AcquiredConns)()
+	}
 	handler, err := newHandler(time.Now, db, authConfig(os.Getenv), slog.Default())
 	if err != nil {
 		return err
@@ -160,12 +164,13 @@ func logLevel(getenv func(string) string) (slog.Level, error) {
 	return level, nil
 }
 
-// store is what the API needs from its database: each context's repository, and a way to ask
-// whether the database still answers, for /readyz.
+// store is what the API needs from its database: each context's repository, a way to ask
+// whether the database still answers, for /readyz, and how busy its pool is, for the metrics.
 type store interface {
 	domain.TaskRepository
 	userdomain.UserRepository
 	taskhttp.Pinger
+	AcquiredConns() int32
 }
 
 // newHandler is the composition root, like service registration in Program.cs. It passes the
@@ -174,6 +179,8 @@ type store interface {
 // document and the /readyz check, which need no token. cfg says which tokens to accept and
 // logger receives what sign-in reports. It does the wiring and nothing else, so a test can build the same object graph that production uses.
 func newHandler(now func() time.Time, db store, cfg userhttp.Config, logger *slog.Logger) (http.Handler, error) {
+	db = meteredStore{db}
+
 	tasks, err := taskhttp.NewTaskHandler(db, userDirectory{users: db}, now)
 	if err != nil {
 		return nil, fmt.Errorf("creating task handler: %w", err)
