@@ -143,9 +143,10 @@ bash deploy/sentry/dashboard.sh apply    # after editing the file
 ```
 
 Nothing does this automatically. `apply` replaces every widget, so it shows the differences and
-asks first: export any change made in Sentry before you apply. It also recreates a deleted
-dashboard, which gets a new address, so update the link above. A new or renamed metric needs a
-change to the dashboard too.
+asks first: export any change made in Sentry before you apply. The script finds the dashboard by
+the id in [`dashboard.id`](../deploy/sentry/dashboard.id), so renaming it is safe. It also offers to
+recreate a deleted dashboard, which gets a new id and address: commit the id and update the link
+above. A new or renamed metric needs a change to the dashboard too.
 
 ### Data that leaves the machine
 
