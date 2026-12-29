@@ -1,0 +1,391 @@
+{
+  "environment": [
+    "kind"
+  ],
+  "filters": {},
+  "period": "1h",
+  "projects": [
+    4512680376664064
+  ],
+  "title": "go-task-api Health",
+  "widgets": [
+    {
+      "displayType": "line",
+      "interval": "5m",
+      "layout": {
+        "h": 2,
+        "minH": 2,
+        "w": 3,
+        "x": 0,
+        "y": 0
+      },
+      "queries": [
+        {
+          "aggregates": [
+            "eps()"
+          ],
+          "columns": [],
+          "conditions": "is_transaction:true",
+          "fieldAliases": [],
+          "fields": [
+            "eps()"
+          ],
+          "isHidden": false,
+          "linkedDashboards": [],
+          "name": "",
+          "orderby": "",
+          "transformations": {}
+        }
+      ],
+      "title": "Requests per second",
+      "widgetType": "spans"
+    },
+    {
+      "displayType": "line",
+      "interval": "5m",
+      "layout": {
+        "h": 2,
+        "minH": 2,
+        "w": 3,
+        "x": 3,
+        "y": 0
+      },
+      "queries": [
+        {
+          "aggregates": [
+            "p95(span.duration)",
+            "p99(span.duration)"
+          ],
+          "columns": [],
+          "conditions": "is_transaction:true transaction:\"POST /tasks\"",
+          "fieldAliases": [],
+          "fields": [
+            "p95(span.duration)",
+            "p99(span.duration)"
+          ],
+          "isHidden": false,
+          "linkedDashboards": [],
+          "name": "",
+          "orderby": "",
+          "transformations": {}
+        }
+      ],
+      "title": "Create task latency (p95, p99)",
+      "widgetType": "spans"
+    },
+    {
+      "displayType": "area",
+      "interval": "5m",
+      "layout": {
+        "h": 2,
+        "minH": 2,
+        "w": 3,
+        "x": 0,
+        "y": 2
+      },
+      "limit": 10,
+      "queries": [
+        {
+          "aggregates": [
+            "sum(value,tasks.operations,counter,none)"
+          ],
+          "columns": [
+            "action"
+          ],
+          "conditions": "",
+          "fieldAliases": [],
+          "fields": [
+            "action",
+            "sum(value,tasks.operations,counter,none)"
+          ],
+          "isHidden": false,
+          "linkedDashboards": [],
+          "name": "",
+          "orderby": "-sum(value,tasks.operations,counter,none)",
+          "transformations": {}
+        }
+      ],
+      "title": "Task operations by action",
+      "widgetType": "tracemetrics"
+    },
+    {
+      "displayType": "area",
+      "interval": "5m",
+      "layout": {
+        "h": 2,
+        "minH": 2,
+        "w": 3,
+        "x": 3,
+        "y": 2
+      },
+      "limit": 10,
+      "queries": [
+        {
+          "aggregates": [
+            "sum(value,tasks.operations,counter,none)"
+          ],
+          "columns": [
+            "outcome"
+          ],
+          "conditions": "",
+          "fieldAliases": [],
+          "fields": [
+            "outcome",
+            "sum(value,tasks.operations,counter,none)"
+          ],
+          "isHidden": false,
+          "linkedDashboards": [],
+          "name": "",
+          "orderby": "-sum(value,tasks.operations,counter,none)",
+          "transformations": {}
+        }
+      ],
+      "title": "Task operations by outcome",
+      "widgetType": "tracemetrics"
+    },
+    {
+      "displayType": "line",
+      "interval": "5m",
+      "layout": {
+        "h": 2,
+        "minH": 2,
+        "w": 3,
+        "x": 0,
+        "y": 4
+      },
+      "queries": [
+        {
+          "aggregates": [
+            "p95(value,db.pool.acquire_wait,distribution,millisecond)",
+            "p99(value,db.pool.acquire_wait,distribution,millisecond)",
+            "max(value,db.pool.acquire_wait,distribution,millisecond)"
+          ],
+          "columns": [],
+          "conditions": "",
+          "fieldAliases": [],
+          "fields": [
+            "p95(value,db.pool.acquire_wait,distribution,millisecond)",
+            "p99(value,db.pool.acquire_wait,distribution,millisecond)",
+            "max(value,db.pool.acquire_wait,distribution,millisecond)"
+          ],
+          "isHidden": false,
+          "linkedDashboards": [],
+          "name": "",
+          "orderby": "",
+          "transformations": {}
+        }
+      ],
+      "title": "Connection wait (p95, p99, max)",
+      "widgetType": "tracemetrics"
+    },
+    {
+      "displayType": "line",
+      "interval": "5m",
+      "layout": {
+        "h": 2,
+        "minH": 2,
+        "w": 3,
+        "x": 3,
+        "y": 4
+      },
+      "queries": [
+        {
+          "aggregates": [
+            "max(value,db.pool.acquired_connections,gauge,none)"
+          ],
+          "columns": [],
+          "conditions": "",
+          "fieldAliases": [],
+          "fields": [
+            "max(value,db.pool.acquired_connections,gauge,none)"
+          ],
+          "isHidden": false,
+          "linkedDashboards": [],
+          "name": "",
+          "orderby": "",
+          "transformations": {}
+        }
+      ],
+      "title": "Pool connections in use (max)",
+      "widgetType": "tracemetrics"
+    },
+    {
+      "displayType": "line",
+      "interval": "5m",
+      "layout": {
+        "h": 2,
+        "minH": 2,
+        "w": 3,
+        "x": 0,
+        "y": 6
+      },
+      "queries": [
+        {
+          "aggregates": [
+            "max(value,runtime.memory_bytes,gauge,byte)"
+          ],
+          "columns": [],
+          "conditions": "",
+          "fieldAliases": [],
+          "fields": [
+            "max(value,runtime.memory_bytes,gauge,byte)"
+          ],
+          "isHidden": false,
+          "linkedDashboards": [],
+          "name": "",
+          "orderby": "",
+          "transformations": {}
+        }
+      ],
+      "title": "Go runtime memory (max)",
+      "widgetType": "tracemetrics"
+    },
+    {
+      "displayType": "line",
+      "interval": "5m",
+      "layout": {
+        "h": 2,
+        "minH": 2,
+        "w": 3,
+        "x": 3,
+        "y": 6
+      },
+      "queries": [
+        {
+          "aggregates": [
+            "max(value,runtime.goroutines,gauge,none)"
+          ],
+          "columns": [],
+          "conditions": "",
+          "fieldAliases": [],
+          "fields": [
+            "max(value,runtime.goroutines,gauge,none)"
+          ],
+          "isHidden": false,
+          "linkedDashboards": [],
+          "name": "",
+          "orderby": "",
+          "transformations": {}
+        }
+      ],
+      "title": "Goroutines (max)",
+      "widgetType": "tracemetrics"
+    },
+    {
+      "displayType": "line",
+      "interval": "5m",
+      "layout": {
+        "h": 2,
+        "minH": 2,
+        "w": 3,
+        "x": 0,
+        "y": 8
+      },
+      "queries": [
+        {
+          "aggregates": [
+            "p95(value,runtime.gc_pause,distribution,millisecond)",
+            "max(value,runtime.gc_pause,distribution,millisecond)"
+          ],
+          "columns": [],
+          "conditions": "",
+          "fieldAliases": [],
+          "fields": [
+            "p95(value,runtime.gc_pause,distribution,millisecond)",
+            "max(value,runtime.gc_pause,distribution,millisecond)"
+          ],
+          "isHidden": false,
+          "linkedDashboards": [],
+          "name": "",
+          "orderby": "",
+          "transformations": {}
+        }
+      ],
+      "title": "GC pause (p95, max)",
+      "widgetType": "tracemetrics"
+    },
+    {
+      "displayType": "table",
+      "interval": "5m",
+      "layout": {
+        "h": 2,
+        "minH": 2,
+        "w": 3,
+        "x": 3,
+        "y": 8
+      },
+      "queries": [
+        {
+          "aggregates": [
+            "max(value,db.pool.acquire_wait,distribution,millisecond)",
+            "p95(value,db.pool.acquire_wait,distribution,millisecond)"
+          ],
+          "columns": [
+            "user.id"
+          ],
+          "conditions": "",
+          "fieldAliases": [],
+          "fields": [
+            "user.id",
+            "max(value,db.pool.acquire_wait,distribution,millisecond)",
+            "p95(value,db.pool.acquire_wait,distribution,millisecond)"
+          ],
+          "isHidden": false,
+          "linkedDashboards": [],
+          "name": "",
+          "orderby": "-max(value,db.pool.acquire_wait,distribution,millisecond)",
+          "transformations": {}
+        }
+      ],
+      "title": "Slowest connection waits by user",
+      "widgetType": "tracemetrics"
+    },
+    {
+      "displayType": "area",
+      "interval": "5m",
+      "layout": {
+        "h": 2,
+        "minH": 2,
+        "w": 6,
+        "x": 0,
+        "y": 10
+      },
+      "queries": [
+        {
+          "aggregates": [
+            "equation|sum_if(span.duration,span.op,equals,db.sql.query) / count_if(span.op,equals,http.server)"
+          ],
+          "columns": [],
+          "conditions": "transaction:\"POST /tasks\"",
+          "fieldAliases": [],
+          "fields": [
+            "equation|sum_if(span.duration,span.op,equals,db.sql.query) / count_if(span.op,equals,http.server)"
+          ],
+          "isHidden": false,
+          "linkedDashboards": [],
+          "name": "Database",
+          "orderby": "",
+          "transformations": {}
+        },
+        {
+          "aggregates": [
+            "equation|(sum_if(span.duration,span.op,equals,http.server) - sum_if(span.duration,span.op,equals,db.sql.query)) / count_if(span.op,equals,http.server)"
+          ],
+          "columns": [],
+          "conditions": "transaction:\"POST /tasks\"",
+          "fieldAliases": [],
+          "fields": [
+            "equation|(sum_if(span.duration,span.op,equals,http.server) - sum_if(span.duration,span.op,equals,db.sql.query)) / count_if(span.op,equals,http.server)"
+          ],
+          "isHidden": false,
+          "linkedDashboards": [],
+          "name": "App",
+          "orderby": "",
+          "transformations": {}
+        }
+      ],
+      "title": "Create task: average ms, database (bottom) + app (top)",
+      "widgetType": "spans"
+    }
+  ]
+}

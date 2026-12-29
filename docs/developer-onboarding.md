@@ -72,6 +72,7 @@ docs/specs/                      designs agreed before implementation
 GLOSSARY-MAP.md                  domain terms: points to each context's GLOSSARY.md
 deploy/                          kind start/stop scripts, cluster config and Kubernetes manifests (see running-in-kind.md)
 deploy/keycloak/                 Keycloak realm files and kind manifests (see keycloak.md)
+deploy/sentry/                   the Sentry dashboard and its export/apply script (see sentry.md)
 internal/<context>/
   domain/                        entities, value objects, repository interfaces
   infrastructure/http/           handlers and request/response DTOs
