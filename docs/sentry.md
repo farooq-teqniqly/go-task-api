@@ -124,9 +124,28 @@ stop if the process is killed or hangs. The runtime keeps the last 256 pauses. N
 metrics cover the container, the node or Postgres. `db.pool.acquire_wait` includes the pings
 from `/readyz`, so it has values when the API is idle.
 
-The [go-task-api Health](https://teqniqly.sentry.io/dashboard/11277828/) dashboard charts these
-metrics. It shows every environment together until you choose one in its filter. It was made in
-Sentry and is not kept in this repository, so a new or renamed metric needs a change there too.
+These metrics are charted on the [dashboard](#dashboard).
+
+### Dashboard
+
+[go-task-api Health](https://teqniqly.sentry.io/dashboard/11277828/) charts the metrics, and from
+traces the request rate and the time taken to create a task. Outside `development` the trace
+charts are estimates from a [sample](#configuration). The environment filter is saved as `kind`.
+
+Its definition is [`dashboard.json`](../deploy/sentry/dashboard.json), so change the two together.
+[`dashboard.sh`](../deploy/sentry/dashboard.sh) moves it each way, and needs Bash, `jq` and a
+signed-in [Sentry CLI](#set-up):
+
+```sh
+bash deploy/sentry/dashboard.sh diff     # how the file differs from Sentry
+bash deploy/sentry/dashboard.sh export   # after editing in Sentry, then commit the file
+bash deploy/sentry/dashboard.sh apply    # after editing the file
+```
+
+Nothing does this automatically. `apply` replaces every widget, so it shows the differences and
+asks first: export any change made in Sentry before you apply. It also recreates a deleted
+dashboard, which gets a new address, so update the link above. A new or renamed metric needs a
+change to the dashboard too.
 
 ### Data that leaves the machine
 
