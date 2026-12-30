@@ -1,0 +1,25 @@
+meta {
+  name: List before keyed requests
+  type: http
+  seq: 16
+}
+
+get {
+  url: {{baseUrl}}/tasks
+  body: none
+  auth: inherit
+}
+
+script:post-response {
+  // Compared after the keyed requests, which must leave no task behind. Only their titles
+  // count, so that other work on the same API does not fail the comparison.
+  const titles = ["try an idempotency key", "something else"];
+  const ids = res.status === 200 ? res.body.filter((t) => titles.includes(t.title)).map((t) => t.id) : null;
+  bru.setVar("tasksBeforeKeyed", ids);
+}
+
+tests {
+  test("returns 200", function () {
+    expect(res.status).to.equal(200);
+  });
+}

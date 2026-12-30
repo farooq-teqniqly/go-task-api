@@ -1,0 +1,21 @@
+meta {
+  name: List after keyed requests
+  type: http
+  seq: 23
+}
+
+get {
+  url: {{baseUrl}}/tasks
+  body: none
+  auth: inherit
+}
+
+tests {
+  test("the keyed requests left no task behind", function () {
+    expect(res.status).to.equal(200);
+    // The titles the keyed requests send, as in "List before keyed requests".
+    const titles = ["try an idempotency key", "something else"];
+    const ids = res.body.filter((t) => titles.includes(t.title)).map((t) => t.id);
+    expect(ids).to.deep.equal(bru.getVar("tasksBeforeKeyed"));
+  });
+}

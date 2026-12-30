@@ -344,7 +344,8 @@ Start the API first ([Running the API](#running-the-api)). The collection signs 
 
 - **App:** choose Open Collection, select the `bruno` folder, pick the `local`
   environment, and run the collection. To try requests one at a time, send
-  `Create task` first: it stores the id that the task requests use.
+  `Create task` first: it stores the id that the task requests use. The idempotency requests run
+  in order from `List before keyed requests` to `List after keyed requests`.
 - **Command line:** it cannot open a browser to sign in, so pass it a token in
   `accessToken`, such as a service account's (see [Running the API](#running-the-api); the API
   must then accept the test realm, which `API_REALM=go-task-api-test` sets for compose):
