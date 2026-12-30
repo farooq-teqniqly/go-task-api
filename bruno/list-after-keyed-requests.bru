@@ -1,0 +1,18 @@
+meta {
+  name: List after keyed requests
+  type: http
+  seq: 23
+}
+
+get {
+  url: {{baseUrl}}/tasks
+  body: none
+  auth: inherit
+}
+
+tests {
+  test("the keyed requests left no task behind", function () {
+    expect(res.status).to.equal(200);
+    expect(res.body.map((t) => t.id)).to.deep.equal(bru.getVar("tasksBeforeKeyed"));
+  });
+}

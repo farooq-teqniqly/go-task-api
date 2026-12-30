@@ -1,7 +1,7 @@
 meta {
   name: Create with idempotency key
   type: http
-  seq: 16
+  seq: 17
 }
 
 post {
@@ -37,5 +37,9 @@ tests {
     expect(res.status).to.equal(201);
     expect(res.body.title).to.equal("try an idempotency key");
     expect(res.getHeader("idempotent-replayed")).to.be.undefined;
+  });
+
+  test("Location names the new task", function () {
+    expect(res.getHeader("location")).to.equal("/tasks/" + res.body.id);
   });
 }
