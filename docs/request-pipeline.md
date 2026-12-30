@@ -16,7 +16,7 @@ until you see the whole path.
 |---|---|---|
 | `main` | Calls `serve`, logs and exits non-zero on error | Not unit-tested; checked by hand |
 | `logLevel` | Reads `LOG_LEVEL` (default `info`; an unknown value is reported so `serve` can warn) | `TestLogLevel_...` |
-| `serve` | Installs the logger that adds the request id and user id, starts [Sentry](sentry.md) when `SENTRY_DSN` is set, arranges for Ctrl+C to cancel a context, picks the repository, starts the [metrics sampler](sentry.md#metrics) when Sentry is on, and opens the listener | `TestServe_...` covers a bad setting; the rest is checked by hand |
+| `serve` | Installs the logger that adds the request id and user id, starts [Sentry](sentry.md) when `SENTRY_DSN` is set, arranges for Ctrl+C to cancel a context, picks the repository, starts the hourly [sweep of expired idempotency keys](../cmd/api/key_sweeper.go) and, when Sentry is on, the [metrics sampler](sentry.md#metrics), and opens the listener | `TestServe_...` covers a bad setting; the rest is checked by hand |
 | `requireLoopbackHost` | Reads `REQUIRE_LOOPBACK_HOST`, which keeps the host check on for a wider binding | `TestRequireLoopbackHost_...` |
 | `listenAddr` | Builds the listen address from `BIND_HOST` and `PORT` | `TestListenAddr_...` |
 | `openStore` | Returns the Postgres repositories and fails if `DATABASE_URL` is unset: retries the first connection for about 30 seconds with backoff, applies migrations, and returns an error (there is no fallback store) if either fails | `TestOpenStore_...`, `TestRetryWithBackoff_...` |
@@ -54,7 +54,7 @@ sequenceDiagram
 
 ## One request
 
-The example is `POST /tasks`. `openapi.Mount` and `ReadinessHandler.Mount` sit between `guardHost`
+The example is `POST /tasks` without an `Idempotency-Key`. With one, the handler calls `AddOnce` instead, which replays the first response to a retry. A named owner is looked up before that call, but the title check and the answer about the owner count only when the key is new ([ADR 0006](adr/0006-idempotency-keys-commit-with-the-task.md)). `openapi.Mount` and `ReadinessHandler.Mount` sit between `guardHost`
 and sign-in: they answer `/openapi.yaml` and `/readyz` themselves and pass everything else
 on, so they are left out of the diagram. `/readyz` pings the database with a 2-second bound and
 answers 200 with no body, or a 503 problem through `problem.Write`; it needs no token.
@@ -96,7 +96,7 @@ sequenceDiagram
         Mux->>Handler: create(w, r)
         Handler->>Handler: read the Caller from the context
         Handler->>Handler: decodeJSON(body)
-        Handler->>Domain: NewTitle, NewAttempt(caller, create, now), ownerFor, then NewTask(title, owner, now)
+        Handler->>Domain: NewAttempt(caller, create, now), ownerFor, NewTitle, then NewTask(title, owner, now)
         Handler->>Repo: Add(ctx, task, attempt)
         Note over Repo: the task and its audit entry are written in one transaction
         alt any step returned an error

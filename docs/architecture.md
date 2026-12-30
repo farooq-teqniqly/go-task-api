@@ -65,7 +65,9 @@ main ──> http adapter ──> domain <── postgres adapter
 
 - **Domain** -- [`Task`](../internal/task_management/domain/task.go), the value objects
   `TaskID`, `Title`, and `OwnerID`, the
-  [`Attempt`](../internal/task_management/domain/attempt.go) that an audit entry records, and the
+  [`Attempt`](../internal/task_management/domain/attempt.go) that an audit entry records, the
+  [`KeyedCreation`](../internal/task_management/domain/keyed_creation.go) that a caller may repeat
+  and its outcomes, and the
   [`TaskRepository`](../internal/task_management/domain/task_repository.go) interface. It
   imports nothing from infrastructure.
 - **HTTP adapter** --
@@ -102,7 +104,7 @@ deliberately does not, and where the choice shows up.
 |----------------|----------------------------------|
 | **Testability** | The domain has no I/O, so it is tested directly. Handlers take a repository interface and a clock function (`now func() time.Time`), so tests fix time and use a real Postgres in a container. `run` in `main.go` takes a listener and a context, so the whole server is started and stopped in a test. Bruno tests exercise a running API end to end. |
 | **Security** | Every task route and `GET /users`, which only an administrator may call, need a Keycloak bearer token, and the server binds to loopback by default because there is no TLS; `guardHost` rejects DNS-rebinding requests with 421 there and when `REQUIRE_LOOPBACK_HOST` is set, as the container image does. Server timeouts are set explicitly, request bodies are capped (`maxBodyBytes`), and responses are marked `no-store` and `nosniff`. Every read and delete takes a scope, which is the caller's own tasks unless they are an administrator, and a task outside it looks the same as a missing one (404). Unexpected errors reach the client only as a generic 500. |
-| **Reliability** | Value objects validate in their constructors, so an invalid title or id never reaches the domain. `Complete` and `Reopen` are idempotent, so a retried request is safe. State lives in Postgres, so it survives a restart; tests run with the race detector. Shutdown is graceful: in-flight requests finish before the process exits. |
+| **Reliability** | Value objects validate in their constructors, so an invalid title or id never reaches the domain. `Complete` and `Reopen` are idempotent, so a retried request is safe, and `POST /tasks` is too when it carries an `Idempotency-Key` ([ADR 0006](adr/0006-idempotency-keys-commit-with-the-task.md)). State lives in Postgres, so it survives a restart; tests run with the race detector. Shutdown is graceful: in-flight requests finish before the process exits. |
 | **Agility (maintainability)** | Bounded contexts and the repository port limit how far a change spreads. Replacing the store means adding one adapter and changing one line in the composition root. |
 | **Learnability** | The project is a learning vehicle for a C#/.NET developer. Code comments and docs relate Go idioms to their .NET equivalents, and the docs explain why, not only what. |
 | **Interoperability** | The hand-written [OpenAPI document](../internal/openapi/openapi.yaml) is served at `GET /openapi.yaml`, a contract test keeps it honest, and errors use the standard RFC 9457 problem format. |
@@ -173,7 +175,7 @@ accepted.
 | Choice | Gained | Cost | Why |
 |--------|--------|------|-----|
 | Postgres as the only store | State survives restarts; tests exercise the real database | Tests and the pre-push hook need a container runtime | See [ADR 0001](adr/0001-postgres-is-the-only-store.md) and [ADR 0002](adr/0002-real-postgres-in-tests.md). |
-| No service layer | Fewer layers and no pass-through calls | Handlers own load, act, save. A workflow across aggregates, or one that needs a transaction, has no home yet. | A handful of endpoints and no cross-aggregate workflows give a service layer nothing to coordinate. |
+| No service layer | Fewer layers and no pass-through calls | Handlers own load, act, save. A workflow across aggregates has no home yet. A keyed creation needs a transaction, so the repository holds it and calls back into the handler for the task ([ADR 0006](adr/0006-idempotency-keys-commit-with-the-task.md)). | A handful of endpoints and no cross-aggregate workflows give a service layer nothing to coordinate. |
 | Repository takes and returns copies | No caller can change stored state by accident | `Task` may hold only value fields (see its doc comment); `transition` compares before and after so it does not save an unchanged copy | A row read from the database is a copy anyway, so the domain never shares state with the store. |
 | Last-write-wins `Save` | No versions, no 409 handling | Concurrent changes to one task can lose an update silently | With only a status to change, lost updates rarely matter. [Issue #8](https://github.com/farooq-teqniqly/go-task-api/issues/8) records when to revisit. |
 | `Status` as a plain `Open`/`Done` flag | Less code; transitions never fail and are idempotent | Relies on the exception in [`CLAUDE-domain-driven-design.md`](../CLAUDE-domain-driven-design.md#4-one-type-one-concept). The first state-specific field forces a split into state types that reaches the repository and handlers. | Both states have the same data and the same valid operations. |
@@ -197,7 +199,3 @@ Where the architecture as described is not yet fully in place:
   `errorlint` would catch comparison by `==` or by string where `errors.Is` belongs.
 - `GET /tasks` has no pagination or size limit, so an administrator's unfiltered list loads
   every task.
-- `POST /tasks` is not idempotent. Ids are generated by the server, so a client that
-  retries after a lost response creates a second task. The planned fix is an
-  `Idempotency-Key` request header, scoped to the owner, that replays the first response;
-  see [issue #28](https://github.com/farooq-teqniqly/go-task-api/issues/28).

@@ -118,6 +118,29 @@ paths:
     post:
       operationId: createTask
       summary: Create a task
+      description: |
+        Without `Idempotency-Key`, every request creates a task. With it, a client may safely
+        repeat a request whose response it did not get.
+
+        - The key belongs to the caller, so two callers may use the same one. Only a 201 uses
+          it up: after a failure it is processed afresh, even with another body.
+        - It is remembered for 24 hours from the creation. A repeat does not extend that, and
+          afterwards the key is treated as new.
+        - A repeat with the same `title` and `owner_id` gets the first 201 again, with the same
+          body and `Location`, and `Idempotent-Replayed: true`, even if the task has since been
+          completed or deleted. The two fields are compared as sent, so leaving `owner_id` out
+          differs from naming yourself. JSON whitespace and field order do not matter.
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: |
+            An RFC 9651 string: 1 to 255 printable ASCII characters in double quotes, with `"`
+            and `\` escaped by a `\`, for example `"8e03978e-40d5-43e8-bc93-6894a57f9324"`.
+            Send it once.
+          schema:
+            type: string
+            pattern: '^"([ !#-\[\]-~]|\\["\\]){1,255}"$'
       requestBody:
         required: true
         description: |
@@ -135,6 +158,12 @@ paths:
           headers:
             X-Request-ID:
               $ref: "#/components/headers/RequestID"
+            Idempotent-Replayed:
+              required: false
+              description: Sent, as `true`, only when the response repeats an earlier one.
+              schema:
+                type: string
+                enum: ["true"]
             Location:
               required: true
               description: Path of the new task.
@@ -146,17 +175,19 @@ paths:
               schema:
                 $ref: "#/components/schemas/Task"
         "400":
-          $ref: "#/components/responses/BadRequest"
+          $ref: "#/components/responses/BadCreateRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/ForbiddenOwner"
         "408":
           $ref: "#/components/responses/RequestTimeout"
+        "409":
+          $ref: "#/components/responses/CreationInProgress"
         "413":
           $ref: "#/components/responses/ContentTooLarge"
         "422":
-          $ref: "#/components/responses/UnknownOwner"
+          $ref: "#/components/responses/UnprocessableCreation"
         "500":
           $ref: "#/components/responses/InternalServerError"
         "503":
@@ -419,6 +450,18 @@ components:
         application/problem+json:
           schema:
             $ref: "#/components/schemas/Problem"
+    BadCreateRequest:
+      description: The request body, title, owner id or `Idempotency-Key` header is invalid.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    CreationInProgress:
+      description: A request with the same `Idempotency-Key` is still running. Try again later.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
     Unauthorized:
       description: The bearer token is missing, expired or cannot be verified.
       headers:
@@ -461,8 +504,10 @@ components:
         application/problem+json:
           schema:
             $ref: "#/components/schemas/Problem"
-    UnknownOwner:
-      description: The named owner is not a known user.
+    UnprocessableCreation:
+      description: |
+        The named owner is not a known user, or the `Idempotency-Key` was used for a different
+        request.
       content:
         application/problem+json:
           schema:

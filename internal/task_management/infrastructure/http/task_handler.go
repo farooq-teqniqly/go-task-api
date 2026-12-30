@@ -65,12 +65,20 @@ func (h *TaskHandler) Routes() nethttp.Handler {
 }
 
 // create serves POST /tasks. It returns 201 with the new task and a Location header, 400 if
-// the body, title or owner_id is invalid, 401 or 403 if sign-in refuses the caller, 403 if a
-// subscriber names another owner, 408 if the body is not sent in time, 413 if it is too
-// large, 422 if the named owner is not a known user, 500 on an unexpected failure, including an
-// audit entry that cannot be written, and 503 if the token cannot be checked.
+// the Idempotency-Key header, body, title or owner_id is invalid, 401 or 403 if sign-in refuses
+// the caller, 403 if a subscriber names another owner, 408 if the body is not sent in time, 409
+// if a request with the same key is still running, 413 if the body is too large, 422 if the
+// named owner is not a known user or the key was used for a different request, 500 on an
+// unexpected failure, including an audit entry that cannot be written, and 503 if the token
+// cannot be checked. A repeat of a key gets the first 201 again, with Idempotent-Replayed.
 func (h *TaskHandler) create(w nethttp.ResponseWriter, r *nethttp.Request) {
 	caller, err := callerFrom(r.Context())
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+
+	key, err := idempotencyKey(r.Header)
 	if err != nil {
 		fail(w, r, err)
 		return
@@ -82,12 +90,6 @@ func (h *TaskHandler) create(w nethttp.ResponseWriter, r *nethttp.Request) {
 		return
 	}
 
-	title, err := domain.NewTitle(req.Title)
-	if err != nil {
-		fail(w, r, err)
-		return
-	}
-
 	now := h.now()
 	attempt, err := domain.NewAttempt(caller, domain.CreateAction, now)
 	if err != nil {
@@ -95,22 +97,85 @@ func (h *TaskHandler) create(w nethttp.ResponseWriter, r *nethttp.Request) {
 		return
 	}
 
-	owner, err := h.ownerFor(r.Context(), req.OwnerID, attempt)
-	if err != nil {
-		fail(w, r, err)
-		return
+	// Looked up before the task is stored, because a keyed creation may make the task inside a
+	// transaction. The answer, and any failure, counts only if a task is to be made.
+	owner, ownerErr := h.ownerFor(r.Context(), req.OwnerID, caller)
+	newTask := func() (*domain.Task, error) {
+		title, err := domain.NewTitle(req.Title)
+		if err != nil {
+			return nil, err
+		}
+		if ownerErr != nil {
+			return nil, ownerErr
+		}
+
+		return domain.NewTask(title, owner, now)
 	}
 
-	task, err := domain.NewTask(title, owner, now)
+	if key.IsZero() {
+		err = h.add(r.Context(), w, r, newTask, attempt)
+	} else {
+		err = h.addOnce(r.Context(), w, r, domain.KeyedCreation{
+			Key:     key,
+			Request: domain.NewRequestFingerprint(domain.SentTitle(req.Title), (*domain.SentOwner)(req.OwnerID)),
+			New:     newTask,
+		}, attempt)
+	}
+	if errors.Is(err, errOwnerForbidden) {
+		err = h.refuseOwner(r.Context(), owner, attempt)
+	}
 	if err != nil {
 		fail(w, r, err)
-		return
 	}
-	if err := h.repo.Add(r.Context(), task, attempt); err != nil {
-		fail(w, r, err)
-		return
+}
+
+// add is create for POST /tasks without an Idempotency-Key. It writes the 201, or returns the
+// error that create answers with.
+func (h *TaskHandler) add(ctx context.Context, w nethttp.ResponseWriter, r *nethttp.Request,
+	newTask func() (*domain.Task, error), attempt domain.Attempt,
+) error {
+	task, err := newTask()
+	if err != nil {
+		return err
+	}
+	if err := h.repo.Add(ctx, task, attempt); err != nil {
+		return err
 	}
 
+	writeCreated(w, r, task)
+
+	return nil
+}
+
+// addOnce is create for POST /tasks with an Idempotency-Key. It writes the 201, new or
+// replayed, or returns the error that create answers with: 409 while the key is in use and 422
+// if it was used for a different request, besides those of add.
+func (h *TaskHandler) addOnce(ctx context.Context, w nethttp.ResponseWriter, r *nethttp.Request,
+	creation domain.KeyedCreation, attempt domain.Attempt,
+) error {
+	outcome, err := h.repo.AddOnce(ctx, creation, attempt)
+	if err != nil {
+		return err
+	}
+
+	switch o := outcome.(type) {
+	case domain.Created:
+		writeCreated(w, r, o.Task)
+	case domain.Replayed:
+		w.Header().Set(replayedHeader, "true")
+		writeCreated(w, r, o.Task)
+	case domain.KeyReused:
+		return errKeyReused
+	case domain.CreationInProgress:
+		return errCreationInProgress
+	default:
+		return fmt.Errorf("unknown outcome %T of a keyed creation", o)
+	}
+
+	return nil
+}
+
+func writeCreated(w nethttp.ResponseWriter, r *nethttp.Request, task *domain.Task) {
 	w.Header().Set("Location", "/tasks/"+task.ID().String())
 	writeJSON(w, r, nethttp.StatusCreated, toTaskResponse(task))
 }
@@ -216,11 +281,11 @@ func (h *TaskHandler) refuseOwner(ctx context.Context, owner domain.OwnerID, att
 	return errOwnerForbidden
 }
 
-// ownerFor returns who owns a task that the maker of attempt creates: themself if named is
-// nil, and otherwise the user it names. It refuses a name the caller may not use before
-// looking the user up, so that a subscriber cannot learn which ids are known.
-func (h *TaskHandler) ownerFor(ctx context.Context, named *string, attempt domain.Attempt) (domain.OwnerID, error) {
-	caller := attempt.By()
+// ownerFor returns who owns a task that caller creates: themself if named is nil, and
+// otherwise the user it names. It refuses a name the caller may not use before looking the user
+// up, so that a subscriber cannot learn which ids are known. It writes nothing: with
+// errOwnerForbidden it returns the refused owner, for the refusal to be audited.
+func (h *TaskHandler) ownerFor(ctx context.Context, named *string, caller domain.Caller) (domain.OwnerID, error) {
 	if named == nil {
 		return caller.ID(), nil
 	}
@@ -230,7 +295,7 @@ func (h *TaskHandler) ownerFor(ctx context.Context, named *string, attempt domai
 		return domain.OwnerID{}, err
 	}
 	if _, ok := caller.ScopeTo(owner); !ok {
-		return domain.OwnerID{}, h.refuseOwner(ctx, owner, attempt)
+		return owner, errOwnerForbidden
 	}
 	// The caller was recorded when they signed in, so there is nothing to look up.
 	if owner == caller.ID() {

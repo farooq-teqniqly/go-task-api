@@ -15,6 +15,7 @@ const (
 	notFoundOutcome  = "not_found"
 	refusedOutcome   = "refused"
 	errorOutcome     = "error"
+	replayedOutcome  = "replayed"
 )
 
 // meteredStore is a store that counts what is done to tasks, as tasks.operations. It
@@ -27,6 +28,36 @@ func (s meteredStore) Add(ctx context.Context, task *domain.Task, attempt domain
 	countResult(ctx, attempt, err)
 
 	return err
+}
+
+// AddOnce counts a keyed creation as a success or a replay, and a failure of the store as an
+// error. A reused key and a creation still in progress are not counted, and neither is an
+// error from making the task, which an unkeyed creation meets before it reaches the store.
+func (s meteredStore) AddOnce(ctx context.Context, creation domain.KeyedCreation,
+	attempt domain.Attempt,
+) (domain.KeyedOutcome, error) {
+	var newErr error
+	if makeTask := creation.New; makeTask != nil {
+		creation.New = func() (*domain.Task, error) {
+			var task *domain.Task
+			task, newErr = makeTask()
+
+			return task, newErr
+		}
+	}
+
+	outcome, err := s.store.AddOnce(ctx, creation, attempt)
+	switch outcome.(type) {
+	case domain.Created:
+		countOperation(ctx, attempt, succeededOutcome)
+	case domain.Replayed:
+		countOperation(ctx, attempt, replayedOutcome)
+	}
+	if err != nil && (newErr == nil || !errors.Is(err, newErr)) {
+		countResult(ctx, attempt, err)
+	}
+
+	return outcome, err
 }
 
 // Save counts the store's Save.
