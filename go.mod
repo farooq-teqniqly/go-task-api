@@ -3,7 +3,7 @@ module github.com/farooq-teqniqly/go-task-api
 go 1.27.3
 
 require (
-	github.com/LukasNiessen/ArchUnitGo v0.0.2
+	github.com/LukasNiessen/ArchUnitGo v1.0.0
 	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/getkin/kin-openapi v0.154.0
 	github.com/getsentry/sentry-go v0.50.1
