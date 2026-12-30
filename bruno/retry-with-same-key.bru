@@ -1,0 +1,30 @@
+meta {
+  name: Retry with same key
+  type: http
+  seq: 17
+}
+
+post {
+  url: {{baseUrl}}/tasks
+  body: json
+  auth: inherit
+}
+
+headers {
+  Idempotency-Key: {{idempotencyKey}}
+}
+
+body:json {
+  {
+    "title": "try an idempotency key"
+  }
+}
+
+tests {
+  test("replays the first response", function () {
+    expect(res.status).to.equal(201);
+    expect(res.getHeader("idempotent-replayed")).to.equal("true");
+    expect(res.body).to.deep.equal(bru.getVar("keyedTask"));
+    expect(res.getHeader("location")).to.equal("/tasks/" + bru.getVar("keyedTaskId"));
+  });
+}

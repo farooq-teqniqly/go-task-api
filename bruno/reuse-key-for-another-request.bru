@@ -1,0 +1,29 @@
+meta {
+  name: Reuse key for another request
+  type: http
+  seq: 18
+}
+
+post {
+  url: {{baseUrl}}/tasks
+  body: json
+  auth: inherit
+}
+
+headers {
+  Idempotency-Key: {{idempotencyKey}}
+}
+
+body:json {
+  {
+    "title": "something else"
+  }
+}
+
+tests {
+  test("returns a 422 problem", function () {
+    expect(res.status).to.equal(422);
+    expect(res.getHeader("content-type")).to.equal("application/problem+json");
+    expect(res.body.detail).to.equal("Idempotency-Key was used for a different request");
+  });
+}
