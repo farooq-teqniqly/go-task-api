@@ -54,7 +54,7 @@ sequenceDiagram
 
 ## One request
 
-The example is `POST /tasks` without an `Idempotency-Key`. With one, the handler calls `AddOnce` instead, which looks the key up before the title and owner are checked and replays the first response to a retry ([ADR 0006](adr/0006-idempotency-keys-commit-with-the-task.md)). `openapi.Mount` and `ReadinessHandler.Mount` sit between `guardHost`
+The example is `POST /tasks` without an `Idempotency-Key`. With one, the handler calls `AddOnce` instead, which replays the first response to a retry. A named owner is looked up before that call, but the title check and the answer about the owner count only when the key is new ([ADR 0006](adr/0006-idempotency-keys-commit-with-the-task.md)). `openapi.Mount` and `ReadinessHandler.Mount` sit between `guardHost`
 and sign-in: they answer `/openapi.yaml` and `/readyz` themselves and pass everything else
 on, so they are left out of the diagram. `/readyz` pings the database with a 2-second bound and
 answers 200 with no body, or a 503 problem through `problem.Write`; it needs no token.

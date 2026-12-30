@@ -113,11 +113,11 @@ func (h *TaskHandler) create(w nethttp.ResponseWriter, r *nethttp.Request) {
 	}
 
 	if key.IsZero() {
-		err = h.add(w, r, newTask, attempt)
+		err = h.add(r.Context(), w, r, newTask, attempt)
 	} else {
-		err = h.addOnce(w, r, domain.KeyedCreation{
+		err = h.addOnce(r.Context(), w, r, domain.KeyedCreation{
 			Key:     key,
-			Request: domain.NewRequestFingerprint(req.Title, req.OwnerID),
+			Request: domain.NewRequestFingerprint(domain.SentTitle(req.Title), (*domain.SentOwner)(req.OwnerID)),
 			New:     newTask,
 		}, attempt)
 	}
@@ -131,14 +131,14 @@ func (h *TaskHandler) create(w nethttp.ResponseWriter, r *nethttp.Request) {
 
 // add is create for POST /tasks without an Idempotency-Key. It writes the 201, or returns the
 // error that create answers with.
-func (h *TaskHandler) add(w nethttp.ResponseWriter, r *nethttp.Request,
+func (h *TaskHandler) add(ctx context.Context, w nethttp.ResponseWriter, r *nethttp.Request,
 	newTask func() (*domain.Task, error), attempt domain.Attempt,
 ) error {
 	task, err := newTask()
 	if err != nil {
 		return err
 	}
-	if err := h.repo.Add(r.Context(), task, attempt); err != nil {
+	if err := h.repo.Add(ctx, task, attempt); err != nil {
 		return err
 	}
 
@@ -150,10 +150,10 @@ func (h *TaskHandler) add(w nethttp.ResponseWriter, r *nethttp.Request,
 // addOnce is create for POST /tasks with an Idempotency-Key. It writes the 201, new or
 // replayed, or returns the error that create answers with: 409 while the key is in use and 422
 // if it was used for a different request, besides those of add.
-func (h *TaskHandler) addOnce(w nethttp.ResponseWriter, r *nethttp.Request, creation domain.KeyedCreation,
-	attempt domain.Attempt,
+func (h *TaskHandler) addOnce(ctx context.Context, w nethttp.ResponseWriter, r *nethttp.Request,
+	creation domain.KeyedCreation, attempt domain.Attempt,
 ) error {
-	outcome, err := h.repo.AddOnce(r.Context(), creation, attempt)
+	outcome, err := h.repo.AddOnce(ctx, creation, attempt)
 	if err != nil {
 		return err
 	}

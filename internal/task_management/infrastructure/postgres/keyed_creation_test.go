@@ -23,7 +23,7 @@ func creationOf(t *testing.T, key, title string) domain.KeyedCreation {
 
 	return domain.KeyedCreation{
 		Key:     k,
-		Request: domain.NewRequestFingerprint(title, nil),
+		Request: domain.NewRequestFingerprint(domain.SentTitle(title), nil),
 		New:     func() (*domain.Task, error) { return task, nil },
 	}
 }

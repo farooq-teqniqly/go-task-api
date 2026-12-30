@@ -45,7 +45,7 @@ func TestNewIdempotencyKey_Input_ReturnsKeyOrError(t *testing.T) {
 
 func TestNewRequestFingerprint_Requests_MatchOnlyWhenTitleAndOwnerDo(t *testing.T) {
 	t.Parallel()
-	owner, empty := "USER-7K2QXM9PZT", ""
+	owner, empty := domain.SentOwner("USER-7K2QXM9PZT"), domain.SentOwner("")
 	base := domain.NewRequestFingerprint("a", nil)
 
 	tests := []struct {
