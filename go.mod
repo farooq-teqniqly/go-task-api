@@ -8,8 +8,8 @@ require (
 	github.com/getkin/kin-openapi v0.154.0
 	github.com/getsentry/sentry-go v0.50.1
 	github.com/getsentry/sentry-go/slog v0.50.1
-	github.com/go-jose/go-jose/v4 v4.1.8
-	github.com/jackc/pgx/v5 v5.14.0
+	github.com/go-jose/go-jose/v4 v4.1.9
+	github.com/jackc/pgx/v5 v5.14.1
 	github.com/testcontainers/testcontainers-go v0.45.0
 	github.com/testcontainers/testcontainers-go/modules/postgres v0.45.0
 )
