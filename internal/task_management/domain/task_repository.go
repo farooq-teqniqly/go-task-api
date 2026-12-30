@@ -29,7 +29,8 @@ var (
 // *AuditError, changes nothing and returns no task. A call that returns ErrTaskNotFound writes
 // an entry saying whether the task was refused, being outside the scope or another owner's, or
 // not found; a call that returns any other error writes none. Every method returns
-// ErrAttemptRequired for a zero-value Attempt.
+// ErrAttemptRequired for a zero-value Attempt. AddOnce writes an entry only when it creates
+// or replays.
 //
 // Every method returns the context's error, without touching storage, if ctx is done.
 // Reads and deletes take a Scope: a task outside it is reported as ErrTaskNotFound, the
@@ -39,6 +40,13 @@ type TaskRepository interface {
 	// Add stores a new task. It returns ErrTaskRequired if task is nil or has no id, and
 	// ErrDuplicateTask if a task with that id is already stored.
 	Add(ctx context.Context, task *Task, attempt Attempt) error
+	// AddOnce is Add for a creation that the maker of attempt may repeat. It stores the key,
+	// the task as created and the audit entry together, and remembers the key, per caller,
+	// for IdempotencyKeyLifetime. A repeat within that time stores no task: it returns
+	// Replayed, audited as such, if the request is the same, and KeyReused if not. While a
+	// call with the caller's key is running, another returns CreationInProgress at once. It
+	// returns ErrIdempotencyKeyRequired if a field of creation is zero.
+	AddOnce(ctx context.Context, creation KeyedCreation, attempt Attempt) (KeyedOutcome, error)
 	// Save replaces the stored task that has the same id and owner, last write wins. It
 	// returns ErrTaskRequired if task is nil or has no id, and ErrTaskNotFound if there is
 	// no such stored task, so it never recreates a deleted task.

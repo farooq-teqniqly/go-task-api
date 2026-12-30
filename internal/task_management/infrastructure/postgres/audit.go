@@ -14,6 +14,7 @@ const (
 	succeeded = "success"
 	refused   = "refused"
 	notFound  = "not_found"
+	replayed  = "replayed"
 )
 
 // errRefused is how work tells audited that the attempt was refused before reaching a task.

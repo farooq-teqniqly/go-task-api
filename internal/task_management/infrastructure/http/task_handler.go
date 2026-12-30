@@ -65,12 +65,20 @@ func (h *TaskHandler) Routes() nethttp.Handler {
 }
 
 // create serves POST /tasks. It returns 201 with the new task and a Location header, 400 if
-// the body, title or owner_id is invalid, 401 or 403 if sign-in refuses the caller, 403 if a
-// subscriber names another owner, 408 if the body is not sent in time, 413 if it is too
-// large, 422 if the named owner is not a known user, 500 on an unexpected failure, including an
-// audit entry that cannot be written, and 503 if the token cannot be checked.
+// the Idempotency-Key header, body, title or owner_id is invalid, 401 or 403 if sign-in refuses
+// the caller, 403 if a subscriber names another owner, 408 if the body is not sent in time, 409
+// if a request with the same key is still running, 413 if the body is too large, 422 if the
+// named owner is not a known user or the key was used for a different request, 500 on an
+// unexpected failure, including an audit entry that cannot be written, and 503 if the token
+// cannot be checked. A repeat of a key gets the first 201 again, with Idempotent-Replayed.
 func (h *TaskHandler) create(w nethttp.ResponseWriter, r *nethttp.Request) {
 	caller, err := callerFrom(r.Context())
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+
+	key, err := idempotencyKey(r.Header)
 	if err != nil {
 		fail(w, r, err)
 		return
@@ -82,12 +90,6 @@ func (h *TaskHandler) create(w nethttp.ResponseWriter, r *nethttp.Request) {
 		return
 	}
 
-	title, err := domain.NewTitle(req.Title)
-	if err != nil {
-		fail(w, r, err)
-		return
-	}
-
 	now := h.now()
 	attempt, err := domain.NewAttempt(caller, domain.CreateAction, now)
 	if err != nil {
@@ -95,13 +97,35 @@ func (h *TaskHandler) create(w nethttp.ResponseWriter, r *nethttp.Request) {
 		return
 	}
 
-	owner, err := h.ownerFor(r.Context(), req.OwnerID, attempt)
-	if err != nil {
-		fail(w, r, err)
+	newTask := func(ctx context.Context) (*domain.Task, error) {
+		title, err := domain.NewTitle(req.Title)
+		if err != nil {
+			return nil, err
+		}
+		owner, err := h.ownerFor(ctx, req.OwnerID, attempt)
+		if err != nil {
+			return nil, err
+		}
+
+		return domain.NewTask(title, owner, now)
+	}
+
+	if key.IsZero() {
+		h.add(w, r, newTask, attempt)
 		return
 	}
 
-	task, err := domain.NewTask(title, owner, now)
+	h.addOnce(w, r, domain.KeyedCreation{
+		Key:     key,
+		Request: domain.NewRequestFingerprint(req.Title, req.OwnerID),
+		New:     newTask,
+	}, attempt)
+}
+
+func (h *TaskHandler) add(w nethttp.ResponseWriter, r *nethttp.Request,
+	newTask func(context.Context) (*domain.Task, error), attempt domain.Attempt,
+) {
+	task, err := newTask(r.Context())
 	if err != nil {
 		fail(w, r, err)
 		return
@@ -111,6 +135,34 @@ func (h *TaskHandler) create(w nethttp.ResponseWriter, r *nethttp.Request) {
 		return
 	}
 
+	writeCreated(w, r, task)
+}
+
+func (h *TaskHandler) addOnce(w nethttp.ResponseWriter, r *nethttp.Request, creation domain.KeyedCreation,
+	attempt domain.Attempt,
+) {
+	outcome, err := h.repo.AddOnce(r.Context(), creation, attempt)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+
+	switch o := outcome.(type) {
+	case domain.Created:
+		writeCreated(w, r, o.Task)
+	case domain.Replayed:
+		w.Header().Set(replayedHeader, "true")
+		writeCreated(w, r, o.Task)
+	case domain.KeyReused:
+		fail(w, r, errKeyReused)
+	case domain.CreationInProgress:
+		fail(w, r, errCreationInProgress)
+	default:
+		fail(w, r, fmt.Errorf("unknown outcome %T of a keyed creation", o))
+	}
+}
+
+func writeCreated(w nethttp.ResponseWriter, r *nethttp.Request, task *domain.Task) {
 	w.Header().Set("Location", "/tasks/"+task.ID().String())
 	writeJSON(w, r, nethttp.StatusCreated, toTaskResponse(task))
 }

@@ -21,6 +21,12 @@ script:post-response {
   bru.setVar("taskId", res.status === 201 ? res.body.id : "");
 }
 
+docs {
+  To make a retry safe, add an `Idempotency-Key` header holding a quoted string, such as a UUID
+  in double quotes. A repeat within 24 hours gets this response again. See the API's
+  `/openapi.yaml`.
+}
+
 tests {
   test("returns 201 with the new open task", function () {
     expect(res.status).to.equal(201);

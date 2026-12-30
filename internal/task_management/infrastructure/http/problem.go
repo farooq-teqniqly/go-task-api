@@ -26,6 +26,12 @@ var (
 	errOwnerForbidden = errors.New("only an administrator may name another owner")
 	// errUnknownOwner marks a named owner who is not a known user.
 	errUnknownOwner = errors.New("owner is not a known user")
+	// errBadKeyHeader marks an Idempotency-Key header that is repeated or not a quoted string.
+	errBadKeyHeader = errors.New("Idempotency-Key must be sent once, as a quoted string")
+	// errKeyReused marks a key already used for a different request.
+	errKeyReused = errors.New("Idempotency-Key was used for a different request")
+	// errCreationInProgress marks a key whose first request has not finished.
+	errCreationInProgress = errors.New("a request with this Idempotency-Key is still in progress")
 )
 
 // problemRule maps one expected error to a response. The first rule an error matches wins.
@@ -45,6 +51,10 @@ var problemRules = []problemRule{
 	{errUnknownOwner, nethttp.StatusUnprocessableEntity, errUnknownOwner.Error()},
 	{errBadQuery, nethttp.StatusBadRequest, errBadQuery.Error()},
 	{domain.ErrInvalidOwnerID, nethttp.StatusBadRequest, domain.ErrInvalidOwnerID.Error()},
+	{errBadKeyHeader, nethttp.StatusBadRequest, errBadKeyHeader.Error()},
+	{domain.ErrInvalidIdempotencyKey, nethttp.StatusBadRequest, domain.ErrInvalidIdempotencyKey.Error()},
+	{errKeyReused, nethttp.StatusUnprocessableEntity, errKeyReused.Error()},
+	{errCreationInProgress, nethttp.StatusConflict, errCreationInProgress.Error()},
 	{errBadBody, nethttp.StatusBadRequest, errBadBody.Error()},
 	{errInvalidText, nethttp.StatusBadRequest, errInvalidText.Error()},
 	{errBodyTooLarge, nethttp.StatusRequestEntityTooLarge, errBodyTooLarge.Error()},

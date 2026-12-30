@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -308,4 +309,105 @@ func TestMeteredStore_CanceledCall_IsNotCountedAsAServerFault(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestNewHandler_KeyedCreate_CountsCreationsAndReplaysOnly(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		body string
+		want []string
+	}{
+		{name: "replay", body: `{"title":"a"}`, want: []string{"create/success", "create/replayed"}},
+		{name: "key reused", body: `{"title":"b"}`, want: []string{"create/success"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			api := newMeteredAPI(t, openTestStore(t))
+
+			api.sendKeyed(t, "k1", `{"title":"a"}`)
+			api.sendKeyed(t, "k1", tt.body)
+
+			if got := api.operations(t); !slices.Equal(got, tt.want) {
+				t.Errorf("operations = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestNewHandler_KeyedCreateThatFails_IsCountedAsAnUnkeyedOneIs(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		body string
+		want []string
+	}{
+		{name: "invalid title", body: `{"title":" "}`},
+		{name: "another owner", body: `{"title":"a","owner_id":"USER-0000000000"}`, want: []string{"create/refused"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			api := newMeteredAPI(t, openTestStore(t))
+
+			api.sendKeyed(t, "k1", tt.body)
+
+			if got := api.operations(t); !slices.Equal(got, tt.want) {
+				t.Errorf("operations = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+// outcomeStore is a store whose keyed creation ends as the test says.
+type outcomeStore struct {
+	store
+	outcome domain.KeyedOutcome
+	err     error
+}
+
+func (s outcomeStore) AddOnce(context.Context, domain.KeyedCreation, domain.Attempt) (domain.KeyedOutcome, error) {
+	return s.outcome, s.err
+}
+
+func TestMeteredStore_AddOnce_CountsOnlyWhatItDidOrFailedToDo(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		outcome domain.KeyedOutcome
+		err     error
+		want    int
+	}{
+		{name: "in progress", outcome: domain.CreationInProgress{}},
+		{name: "storage failure", err: errors.New("broken"), want: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			ctx, client, transport := contextWithProductionSentry(t)
+
+			_, err := meteredStore{outcomeStore{outcome: tt.outcome, err: tt.err}}.
+				AddOnce(ctx, domain.KeyedCreation{}, domain.Attempt{})
+
+			if !errors.Is(err, tt.err) {
+				t.Errorf("AddOnce() error = %v, want %v passed through", err, tt.err)
+			}
+			if got := len(metricsNamed(client, transport, "tasks.operations")); got != tt.want {
+				t.Errorf("counted %d, want %d", got, tt.want)
+			}
+		})
+	}
+}
+
+// sendKeyed creates a task as the subscriber ada under the given idempotency key.
+func (a meteredAPI) sendKeyed(t *testing.T, key, body string) {
+	t.Helper()
+	r := httptest.NewRequestWithContext(a.ctx, http.MethodPost, "/tasks", strings.NewReader(body))
+	r.Header.Set("Authorization", "Bearer "+tokenFor(t, a.issuer, "ada", "subscriber"))
+	r.Header.Set("Idempotency-Key", `"`+key+`"`)
+	a.handler.ServeHTTP(httptest.NewRecorder(), r)
 }

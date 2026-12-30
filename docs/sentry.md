@@ -114,10 +114,12 @@ each value, for percentiles. Metrics are not sampled by `SENTRY_TRACES_SAMPLE_RA
 | `success` | Done, including completing a task that was already done |
 | `not_found` | No such task, or one the caller may not reach. The audit table tells them apart |
 | `refused` | The request named an owner the caller may not act for |
+| `replayed` | A creation repeated under its `Idempotency-Key`, answered without creating a task |
 | `error` | Anything else, such as the database failing |
 
 A request rejected before the repository, such as one with a malformed id or title, is not
-counted, and neither is one that its client cancels, unless that cut an audit write short.
+counted, and neither is one that its client cancels, unless that cut an audit write short. A
+creation answered 409 or 422 because of its `Idempotency-Key` is not counted either.
 
 The gauges and GC pauses are read every 10 seconds, so a shorter spike can be missed, and they
 stop if the process is killed or hangs. The runtime keeps the last 256 pauses. None of the

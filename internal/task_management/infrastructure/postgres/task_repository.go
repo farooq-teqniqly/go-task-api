@@ -20,11 +20,19 @@ var _ domain.TaskRepository = (*TaskRepository)(nil)
 // TaskRepository is a domain.TaskRepository backed by Postgres. It is safe for concurrent use.
 // Tasks it takes and returns are copies, so changing one does not change the stored task
 // until it is passed to Save.
-type TaskRepository struct{ pool *pgxpool.Pool }
+type TaskRepository struct {
+	pool *pgxpool.Pool
+	// keyed holds a slot for each AddOnce that may run at once.
+	keyed chan struct{}
+}
 
 // NewTaskRepository returns a repository that uses pool, whose Schema must already be migrated.
 // The caller owns pool and closes it.
-func NewTaskRepository(pool *pgxpool.Pool) *TaskRepository { return &TaskRepository{pool: pool} }
+func NewTaskRepository(pool *pgxpool.Pool) *TaskRepository {
+	slots := max(1, pool.Config().MaxConns-1)
+
+	return &TaskRepository{pool: pool, keyed: make(chan struct{}, slots)}
+}
 
 // Ping reports whether the database answers, for the API's readiness check.
 func (r *TaskRepository) Ping(ctx context.Context) error { return r.pool.Ping(ctx) }

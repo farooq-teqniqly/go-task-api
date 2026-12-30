@@ -93,6 +93,8 @@ func serve() error {
 		return err
 	}
 	defer closeStore()
+	// Deferred after closeStore, as the sampler is, so it stops before the pool closes.
+	defer startKeySweeper(ctx, sweepInterval, time.Now, db, slog.Default())()
 	if sentryEnabled {
 		// Deferred after closeStore, so it stops before the pool closes.
 		defer startSampler(ctx, sampleInterval, db.AcquiredConns)()
@@ -165,11 +167,13 @@ func logLevel(getenv func(string) string) (slog.Level, error) {
 }
 
 // store is what the API needs from its database: each context's repository, a way to ask
-// whether the database still answers, for /readyz, and how busy its pool is, for the metrics.
+// whether the database still answers, for /readyz, a way to drop expired idempotency keys, and
+// how busy its pool is, for the metrics.
 type store interface {
 	domain.TaskRepository
 	userdomain.UserRepository
 	taskhttp.Pinger
+	keyDeleter
 	AcquiredConns() int32
 }
 
