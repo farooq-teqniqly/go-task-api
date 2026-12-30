@@ -1,0 +1,17 @@
+meta {
+  name: Delete keyed task
+  type: http
+  seq: 19
+}
+
+delete {
+  url: {{baseUrl}}/tasks/{{keyedTaskId}}
+  body: none
+  auth: inherit
+}
+
+tests {
+  test("returns 204", function () {
+    expect(res.status).to.equal(204);
+  });
+}

@@ -1,0 +1,34 @@
+meta {
+  name: Retry after delete
+  type: http
+  seq: 20
+}
+
+post {
+  url: {{baseUrl}}/tasks
+  body: json
+  auth: inherit
+}
+
+headers {
+  Idempotency-Key: {{idempotencyKey}}
+}
+
+body:json {
+  {
+    "title": "try an idempotency key"
+  }
+}
+
+docs {
+  The retry still gets the first response, and creates no new task.
+}
+
+tests {
+  test("replays the first response", function () {
+    expect(res.status).to.equal(201);
+    expect(res.getHeader("idempotent-replayed")).to.equal("true");
+    expect(res.body).to.deep.equal(bru.getVar("keyedTask"));
+    expect(res.getHeader("location")).to.equal("/tasks/" + bru.getVar("keyedTaskId"));
+  });
+}

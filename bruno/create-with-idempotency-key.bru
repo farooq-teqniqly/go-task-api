@@ -1,0 +1,41 @@
+meta {
+  name: Create with idempotency key
+  type: http
+  seq: 16
+}
+
+post {
+  url: {{baseUrl}}/tasks
+  body: json
+  auth: inherit
+}
+
+headers {
+  Idempotency-Key: {{idempotencyKey}}
+}
+
+body:json {
+  {
+    "title": "try an idempotency key"
+  }
+}
+
+script:pre-request {
+  // A new key each run: one used in the last 24 hours would replay that run's task.
+  bru.setVar("idempotencyKey", `"bruno-${Date.now()}-${Math.random().toString(36).slice(2)}"`);
+}
+
+script:post-response {
+  // Cleared on failure so later requests cannot act on a task from an earlier run.
+  const created = res.status === 201;
+  bru.setVar("keyedTask", created ? res.body : null);
+  bru.setVar("keyedTaskId", created ? res.body.id : "");
+}
+
+tests {
+  test("returns 201 with a new task, not a replay", function () {
+    expect(res.status).to.equal(201);
+    expect(res.body.title).to.equal("try an idempotency key");
+    expect(res.getHeader("idempotent-replayed")).to.be.undefined;
+  });
+}

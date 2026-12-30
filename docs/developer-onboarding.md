@@ -331,7 +331,9 @@ Actions runner.
 
 The collection in [`bruno/`](../bruno) calls a running API: it creates a task, lists, gets,
 completes, reopens, and deletes it, reading it back after completing and reopening to prove
-each change was saved. It lists users, which a subscriber is refused. It also checks the 404, 401, and 400 errors, and fetches the
+each change was saved. It creates a task under an `Idempotency-Key` and checks that a retry replays
+the first response, also after the task is deleted, and that the key cannot be reused for another
+request. It lists users, which a subscriber is refused. It also checks the 404, 401, and 400 errors, and fetches the
 OpenAPI document. Each run creates its own task and deletes it, so you can run it again
 without editing anything. Neither `go test` nor the git hooks run it;
 [CI](#continuous-integration) does.
