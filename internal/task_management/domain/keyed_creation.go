@@ -1,6 +1,10 @@
 package domain
 
-import "context"
+import "errors"
+
+// ErrIncompleteCreation is returned by a TaskRepository asked for a keyed creation without a
+// key, a request fingerprint or a way to make the task.
+var ErrIncompleteCreation = errors.New("idempotency key, request and task are required")
 
 // KeyedCreation is a creation that a caller may safely repeat.
 type KeyedCreation struct {
@@ -8,8 +12,9 @@ type KeyedCreation struct {
 	Request RequestFingerprint
 	// New makes the task. It is called only if Key has not been used, so that a retry is
 	// answered without repeating the checks the first request passed. Its error is returned
-	// as it is, and leaves the key unused.
-	New func(ctx context.Context) (*Task, error)
+	// as it is, and leaves the key unused. It is called inside the repository's transaction,
+	// so it must do no I/O: a lookup there could wait for a connection that never comes free.
+	New func() (*Task, error)
 }
 
 // KeyedOutcome is what became of a KeyedCreation: Created, Replayed, KeyReused or

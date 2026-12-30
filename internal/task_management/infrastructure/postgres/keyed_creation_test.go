@@ -5,7 +5,6 @@ import (
 	"errors"
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -25,7 +24,7 @@ func creationOf(t *testing.T, key, title string) domain.KeyedCreation {
 	return domain.KeyedCreation{
 		Key:     k,
 		Request: domain.NewRequestFingerprint(title, nil),
-		New:     func(context.Context) (*domain.Task, error) { return task, nil },
+		New:     func() (*domain.Task, error) { return task, nil },
 	}
 }
 
@@ -120,7 +119,7 @@ func TestTaskRepository_AddOnce_TransactionFails_LeavesNothingBehind(t *testing.
 	}
 }
 
-func TestTaskRepository_AddOnce_IncompleteCreation_ReturnsErrIdempotencyKeyRequired(t *testing.T) {
+func TestTaskRepository_AddOnce_IncompleteCreation_ReturnsErrIncompleteCreation(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -141,45 +140,10 @@ func TestTaskRepository_AddOnce_IncompleteCreation_ReturnsErrIdempotencyKeyRequi
 
 			_, err := repo.AddOnce(context.Background(), creation, newAttempt(domain.CreateAction))
 
-			if !errors.Is(err, domain.ErrIdempotencyKeyRequired) {
-				t.Errorf("error = %v, want %v", err, domain.ErrIdempotencyKeyRequired)
+			if !errors.Is(err, domain.ErrIncompleteCreation) {
+				t.Errorf("error = %v, want %v", err, domain.ErrIncompleteCreation)
 			}
 		})
-	}
-}
-
-// New may use the pool, as the check that a named owner is known does.
-func TestTaskRepository_AddOnce_NewUsesThePoolUnderLoad_DoesNotDeadlock(t *testing.T) {
-	t.Parallel()
-	config := openPool(t).Config()
-	config.MaxConns = 2
-	pool, err := pgxpool.NewWithConfig(context.Background(), config)
-	if err != nil {
-		t.Fatalf("opening pool: %v", err)
-	}
-	t.Cleanup(pool.Close)
-	repo := postgres.NewTaskRepository(pool)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	errs := make(chan error)
-	for _, key := range []string{"k1", "k2", "k3", "k4"} {
-		creation := creationOf(t, key, "a")
-		task, _ := creation.New(ctx)
-		creation.New = func(ctx context.Context) (*domain.Task, error) {
-			time.Sleep(50 * time.Millisecond)
-			return task, pool.Ping(ctx)
-		}
-		go func() {
-			_, err := repo.AddOnce(ctx, creation, newAttempt(domain.CreateAction))
-			errs <- err
-		}()
-	}
-
-	for range 4 {
-		if err := <-errs; err != nil {
-			t.Errorf("AddOnce() error = %v", err)
-		}
 	}
 }
 

@@ -5,12 +5,16 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/farooq-teqniqly/go-task-api/internal/task_management/domain"
 
 	taskhttp "github.com/farooq-teqniqly/go-task-api/internal/task_management/infrastructure/http"
+	"github.com/farooq-teqniqly/go-task-api/internal/task_management/infrastructure/postgres"
 )
 
 const keyHeader = "Idempotency-Key"
@@ -271,25 +275,112 @@ func TestTaskHandler_Create_ReplayForAnotherOwner_SkipsTheOwnerAndRoleChecks(t *
 	assertReplayOf(t, retry, first)
 }
 
-func TestTaskHandler_Create_WhileTheKeyIsInProgress_Returns409(t *testing.T) {
+// stallingRepository holds the first keyed creation inside its transaction until released.
+type stallingRepository struct {
+	domain.TaskRepository
+	once             sync.Once
+	entered, release chan struct{}
+}
+
+func (r *stallingRepository) AddOnce(ctx context.Context, creation domain.KeyedCreation,
+	attempt domain.Attempt,
+) (domain.KeyedOutcome, error) {
+	makeTask := creation.New
+	creation.New = func() (*domain.Task, error) {
+		r.once.Do(func() {
+			close(r.entered)
+			<-r.release
+		})
+		return makeTask()
+	}
+
+	return r.TaskRepository.AddOnce(ctx, creation, attempt)
+}
+
+// newPool returns a pool of the given size over its own migrated database.
+func newPool(t *testing.T, size int32) *pgxpool.Pool {
+	t.Helper()
+	config, err := pgxpool.ParseConfig(template.NewDatabase(t))
+	if err != nil {
+		t.Fatalf("parsing the database URL: %v", err)
+	}
+	config.MaxConns = size
+	pool, err := pgxpool.NewWithConfig(context.Background(), config)
+	if err != nil {
+		t.Fatalf("opening pool: %v", err)
+	}
+	t.Cleanup(pool.Close)
+
+	return pool
+}
+
+// The pool has one connection for the request that is running and one for its repeat.
+func TestTaskHandler_Create_WhileTheKeyIsInProgress_Returns409AtOnce(t *testing.T) {
 	t.Parallel()
-	const body = `{"title":"a","owner_id":"` + ownerB + `"}`
-	entered, release := make(chan struct{}), make(chan struct{})
-	h := newRoutesWithDirectory(t, directory{isKnown: func(context.Context) (bool, error) {
-		close(entered)
-		<-release
-		return true, nil
-	}})
+	repo := &stallingRepository{TaskRepository: postgres.NewTaskRepository(newPool(t, 2)),
+		entered: make(chan struct{}), release: make(chan struct{})}
+	h := newRoutes(t, repo, func() time.Time { return fixedNow })
 	first := make(chan *httptest.ResponseRecorder, 1)
-	go func() { first <- createKeyedAsAdministrator(t, h, ownerA, body, `"k1"`) }()
-	<-entered
+	go func() { first <- createKeyed(t, h, ownerA, `{"title":"a"}`, `"k1"`) }()
+	<-repo.entered
+	repeat := make(chan *httptest.ResponseRecorder, 1)
 
-	rec := createKeyedAsAdministrator(t, h, ownerA, body, `"k1"`)
+	go func() { repeat <- createKeyed(t, h, ownerA, `{"title":"a"}`, `"k1"`) }()
 
-	close(release)
-	assertProblem(t, rec, problemResponse{Type: "about:blank", Title: "Conflict", Status: 409,
-		Detail: "a request with this Idempotency-Key is still in progress", Instance: "/tasks"})
+	select {
+	case rec := <-repeat:
+		assertProblem(t, rec, problemResponse{Type: "about:blank", Title: "Conflict", Status: 409,
+			Detail: "a request with this Idempotency-Key is still in progress", Instance: "/tasks"})
+	case <-time.After(5 * time.Second):
+		t.Error("the repeat waited for the first request")
+	}
+	close(repo.release)
 	assertStatus(t, <-first, http.StatusCreated)
+}
+
+// Checking a named owner reads the database, which must not happen inside the transaction.
+func TestTaskHandler_Create_KeyedForAnotherOwnerWithOneConnection_DoesNotDeadlock(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		send   func(*testing.T, http.Handler) *httptest.ResponseRecorder
+		status int
+	}{
+		{"known owner", func(t *testing.T, h http.Handler) *httptest.ResponseRecorder {
+			return createKeyedAsAdministrator(t, h, ownerA, `{"title":"a","owner_id":"`+ownerB+`"}`, `"k1"`)
+		}, http.StatusCreated},
+		{"refused owner", func(t *testing.T, h http.Handler) *httptest.ResponseRecorder {
+			return createKeyed(t, h, ownerA, `{"title":"a","owner_id":"`+ownerB+`"}`, `"k1"`)
+		}, http.StatusForbidden},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			pool := newPool(t, 1)
+			users := directory{isKnown: func(ctx context.Context) (bool, error) {
+				ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+				defer cancel()
+				return true, pool.Ping(ctx)
+			}}
+			handler, err := taskhttp.NewTaskHandler(postgres.NewTaskRepository(pool), users, func() time.Time { return fixedNow })
+			if err != nil {
+				t.Fatalf("NewTaskHandler() error = %v", err)
+			}
+			h := contractChecked(t, handler.Routes())
+			done := make(chan *httptest.ResponseRecorder, 1)
+
+			go func() { done <- tt.send(t, h) }()
+
+			select {
+			case rec := <-done:
+				assertStatus(t, rec, tt.status)
+			case <-time.After(10 * time.Second):
+				t.Fatal("deadlocked")
+			}
+		})
+	}
 }
 
 func TestTaskHandler_Create_ExpiredKey_CreatesANewTask(t *testing.T) {

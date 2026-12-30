@@ -67,8 +67,10 @@ A missing or invalid token is 401.
 - A Postgres table owned by `task_management`, with no audit API
   ([ADR 0005](../adr/0005-audit-in-the-task-transaction.md)).
 - Each entry records the actor's user id, email, action, task, task owner, time and outcome.
-- Outcomes are success, refused and not found. The caller sees 404 both for a missing task and
-  for another user's task, while the audit tells them apart.
+- Outcomes are success, refused, not found and replayed, the last for a creation repeated under
+  its `Idempotency-Key` ([ADR 0006](../adr/0006-idempotency-keys-commit-with-the-task.md)). The
+  caller sees 404 both for a missing task and for another user's task, while the audit tells them
+  apart.
 - Reads are recorded, with one entry per list request.
 - An entry for a list, or for a refused create, names no task. One for a task that was not
   found, or for a list of every task, names no owner.

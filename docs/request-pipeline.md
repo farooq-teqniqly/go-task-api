@@ -96,7 +96,7 @@ sequenceDiagram
         Mux->>Handler: create(w, r)
         Handler->>Handler: read the Caller from the context
         Handler->>Handler: decodeJSON(body)
-        Handler->>Domain: NewAttempt(caller, create, now), NewTitle, ownerFor, then NewTask(title, owner, now)
+        Handler->>Domain: NewAttempt(caller, create, now), ownerFor, NewTitle, then NewTask(title, owner, now)
         Handler->>Repo: Add(ctx, task, attempt)
         Note over Repo: the task and its audit entry are written in one transaction
         alt any step returned an error

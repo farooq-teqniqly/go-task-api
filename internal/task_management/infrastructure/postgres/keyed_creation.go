@@ -16,9 +16,7 @@ import (
 // its key. See domain.TaskRepository for the outcomes.
 //
 // The key is locked by a transaction-level try-lock, so nothing records that a call is in
-// progress: the lock goes with the transaction, however it ends. creation.New runs inside
-// that transaction and may itself use the pool, so AddOnce never takes the pool's last
-// connection; with a pool of one there is none to spare.
+// progress: the lock goes with the transaction, however it ends.
 func (r *TaskRepository) AddOnce(ctx context.Context, creation domain.KeyedCreation,
 	attempt domain.Attempt,
 ) (domain.KeyedOutcome, error) {
@@ -26,14 +24,7 @@ func (r *TaskRepository) AddOnce(ctx context.Context, creation domain.KeyedCreat
 		return nil, err
 	}
 	if creation.Key.IsZero() || creation.Request.IsZero() || creation.New == nil {
-		return nil, domain.ErrIdempotencyKeyRequired
-	}
-
-	select {
-	case r.keyed <- struct{}{}:
-		defer func() { <-r.keyed }()
-	case <-ctx.Done():
-		return nil, ctx.Err()
+		return nil, domain.ErrIncompleteCreation
 	}
 
 	tx, err := r.pool.Begin(ctx)
@@ -102,7 +93,7 @@ func expiredBy(at time.Time) time.Time { return at.Add(-domain.IdempotencyKeyLif
 func createKeyed(ctx context.Context, tx pgx.Tx, creation domain.KeyedCreation,
 	attempt domain.Attempt,
 ) (domain.KeyedOutcome, error) {
-	task, err := creation.New(ctx)
+	task, err := creation.New()
 	if err != nil {
 		return nil, err
 	}

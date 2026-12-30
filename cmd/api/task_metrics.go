@@ -38,9 +38,9 @@ func (s meteredStore) AddOnce(ctx context.Context, creation domain.KeyedCreation
 ) (domain.KeyedOutcome, error) {
 	var newErr error
 	if makeTask := creation.New; makeTask != nil {
-		creation.New = func(ctx context.Context) (*domain.Task, error) {
+		creation.New = func() (*domain.Task, error) {
 			var task *domain.Task
-			task, newErr = makeTask(ctx)
+			task, newErr = makeTask()
 
 			return task, newErr
 		}

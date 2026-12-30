@@ -65,7 +65,9 @@ main ──> http adapter ──> domain <── postgres adapter
 
 - **Domain** -- [`Task`](../internal/task_management/domain/task.go), the value objects
   `TaskID`, `Title`, and `OwnerID`, the
-  [`Attempt`](../internal/task_management/domain/attempt.go) that an audit entry records, and the
+  [`Attempt`](../internal/task_management/domain/attempt.go) that an audit entry records, the
+  [`KeyedCreation`](../internal/task_management/domain/keyed_creation.go) that a caller may repeat
+  and its outcomes, and the
   [`TaskRepository`](../internal/task_management/domain/task_repository.go) interface. It
   imports nothing from infrastructure.
 - **HTTP adapter** --

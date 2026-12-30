@@ -45,7 +45,7 @@ type TaskRepository interface {
 	// for IdempotencyKeyLifetime. A repeat within that time stores no task: it returns
 	// Replayed, audited as such, if the request is the same, and KeyReused if not. While a
 	// call with the caller's key is running, another returns CreationInProgress at once. It
-	// returns ErrIdempotencyKeyRequired if a field of creation is zero.
+	// returns ErrIncompleteCreation if a field of creation is zero.
 	AddOnce(ctx context.Context, creation KeyedCreation, attempt Attempt) (KeyedOutcome, error)
 	// Save replaces the stored task that has the same id and owner, last write wins. It
 	// returns ErrTaskRequired if task is nil or has no id, and ErrTaskNotFound if there is

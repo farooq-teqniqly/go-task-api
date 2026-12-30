@@ -119,7 +119,8 @@ each value, for percentiles. Metrics are not sampled by `SENTRY_TRACES_SAMPLE_RA
 
 A request rejected before the repository, such as one with a malformed id or title, is not
 counted, and neither is one that its client cancels, unless that cut an audit write short. A
-creation answered 409 or 422 because of its `Idempotency-Key` is not counted either.
+creation answered 409 or 422 because of its `Idempotency-Key` is not counted either, even
+though it reaches the repository.
 
 The gauges and GC pauses are read every 10 seconds, so a shorter spike can be missed, and they
 stop if the process is killed or hangs. The runtime keeps the last 256 pauses. None of the

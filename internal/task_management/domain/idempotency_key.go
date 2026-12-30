@@ -17,9 +17,6 @@ var (
 	// ErrInvalidIdempotencyKey is returned when a key is empty, too long or not printable
 	// ASCII.
 	ErrInvalidIdempotencyKey = errors.New("idempotency key must be 1 to 255 printable ASCII characters")
-	// ErrIdempotencyKeyRequired is returned by a TaskRepository asked for a keyed creation
-	// without a key, a request fingerprint or a way to make the task.
-	ErrIdempotencyKeyRequired = errors.New("idempotency key, request and task are required")
 )
 
 // IdempotencyKey is the name a caller gives one creation so that repeating it creates

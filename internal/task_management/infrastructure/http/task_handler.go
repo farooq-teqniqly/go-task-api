@@ -97,54 +97,65 @@ func (h *TaskHandler) create(w nethttp.ResponseWriter, r *nethttp.Request) {
 		return
 	}
 
-	newTask := func(ctx context.Context) (*domain.Task, error) {
+	// Looked up before the task is stored, because a keyed creation may make the task inside a
+	// transaction. The answer, and any failure, counts only if a task is to be made.
+	owner, ownerErr := h.ownerFor(r.Context(), req.OwnerID, caller)
+	newTask := func() (*domain.Task, error) {
 		title, err := domain.NewTitle(req.Title)
 		if err != nil {
 			return nil, err
 		}
-		owner, err := h.ownerFor(ctx, req.OwnerID, attempt)
-		if err != nil {
-			return nil, err
+		if ownerErr != nil {
+			return nil, ownerErr
 		}
 
 		return domain.NewTask(title, owner, now)
 	}
 
 	if key.IsZero() {
-		h.add(w, r, newTask, attempt)
-		return
+		err = h.add(w, r, newTask, attempt)
+	} else {
+		err = h.addOnce(w, r, domain.KeyedCreation{
+			Key:     key,
+			Request: domain.NewRequestFingerprint(req.Title, req.OwnerID),
+			New:     newTask,
+		}, attempt)
 	}
-
-	h.addOnce(w, r, domain.KeyedCreation{
-		Key:     key,
-		Request: domain.NewRequestFingerprint(req.Title, req.OwnerID),
-		New:     newTask,
-	}, attempt)
-}
-
-func (h *TaskHandler) add(w nethttp.ResponseWriter, r *nethttp.Request,
-	newTask func(context.Context) (*domain.Task, error), attempt domain.Attempt,
-) {
-	task, err := newTask(r.Context())
+	if errors.Is(err, errOwnerForbidden) {
+		err = h.refuseOwner(r.Context(), owner, attempt)
+	}
 	if err != nil {
 		fail(w, r, err)
-		return
+	}
+}
+
+// add is create for POST /tasks without an Idempotency-Key. It writes the 201, or returns the
+// error that create answers with.
+func (h *TaskHandler) add(w nethttp.ResponseWriter, r *nethttp.Request,
+	newTask func() (*domain.Task, error), attempt domain.Attempt,
+) error {
+	task, err := newTask()
+	if err != nil {
+		return err
 	}
 	if err := h.repo.Add(r.Context(), task, attempt); err != nil {
-		fail(w, r, err)
-		return
+		return err
 	}
 
 	writeCreated(w, r, task)
+
+	return nil
 }
 
+// addOnce is create for POST /tasks with an Idempotency-Key. It writes the 201, new or
+// replayed, or returns the error that create answers with: 409 while the key is in use and 422
+// if it was used for a different request, besides those of add.
 func (h *TaskHandler) addOnce(w nethttp.ResponseWriter, r *nethttp.Request, creation domain.KeyedCreation,
 	attempt domain.Attempt,
-) {
+) error {
 	outcome, err := h.repo.AddOnce(r.Context(), creation, attempt)
 	if err != nil {
-		fail(w, r, err)
-		return
+		return err
 	}
 
 	switch o := outcome.(type) {
@@ -154,12 +165,14 @@ func (h *TaskHandler) addOnce(w nethttp.ResponseWriter, r *nethttp.Request, crea
 		w.Header().Set(replayedHeader, "true")
 		writeCreated(w, r, o.Task)
 	case domain.KeyReused:
-		fail(w, r, errKeyReused)
+		return errKeyReused
 	case domain.CreationInProgress:
-		fail(w, r, errCreationInProgress)
+		return errCreationInProgress
 	default:
-		fail(w, r, fmt.Errorf("unknown outcome %T of a keyed creation", o))
+		return fmt.Errorf("unknown outcome %T of a keyed creation", o)
 	}
+
+	return nil
 }
 
 func writeCreated(w nethttp.ResponseWriter, r *nethttp.Request, task *domain.Task) {
@@ -268,11 +281,11 @@ func (h *TaskHandler) refuseOwner(ctx context.Context, owner domain.OwnerID, att
 	return errOwnerForbidden
 }
 
-// ownerFor returns who owns a task that the maker of attempt creates: themself if named is
-// nil, and otherwise the user it names. It refuses a name the caller may not use before
-// looking the user up, so that a subscriber cannot learn which ids are known.
-func (h *TaskHandler) ownerFor(ctx context.Context, named *string, attempt domain.Attempt) (domain.OwnerID, error) {
-	caller := attempt.By()
+// ownerFor returns who owns a task that caller creates: themself if named is nil, and
+// otherwise the user it names. It refuses a name the caller may not use before looking the user
+// up, so that a subscriber cannot learn which ids are known. It writes nothing: with
+// errOwnerForbidden it returns the refused owner, for the refusal to be audited.
+func (h *TaskHandler) ownerFor(ctx context.Context, named *string, caller domain.Caller) (domain.OwnerID, error) {
 	if named == nil {
 		return caller.ID(), nil
 	}
@@ -282,7 +295,7 @@ func (h *TaskHandler) ownerFor(ctx context.Context, named *string, attempt domai
 		return domain.OwnerID{}, err
 	}
 	if _, ok := caller.ScopeTo(owner); !ok {
-		return domain.OwnerID{}, h.refuseOwner(ctx, owner, attempt)
+		return owner, errOwnerForbidden
 	}
 	// The caller was recorded when they signed in, so there is nothing to look up.
 	if owner == caller.ID() {
