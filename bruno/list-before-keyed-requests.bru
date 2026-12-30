@@ -11,8 +11,11 @@ get {
 }
 
 script:post-response {
-  // Compared after the keyed requests, which must leave no task behind.
-  bru.setVar("tasksBeforeKeyed", res.status === 200 ? res.body.map((t) => t.id) : null);
+  // Compared after the keyed requests, which must leave no task behind. Only their titles
+  // count, so that other work on the same API does not fail the comparison.
+  const titles = ["try an idempotency key", "something else"];
+  const ids = res.status === 200 ? res.body.filter((t) => titles.includes(t.title)).map((t) => t.id) : null;
+  bru.setVar("tasksBeforeKeyed", ids);
 }
 
 tests {
